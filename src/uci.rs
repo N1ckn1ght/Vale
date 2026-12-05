@@ -1,7 +1,7 @@
 use std::{collections::HashSet, io::stdin, sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc::{Sender, channel}}, thread, time::Instant};
 use once_cell::sync::Lazy;
 
-use crate::{bitboard::{GetBit, PopBit}, board::{Board, grb, transform_move, transform_move_back}, clock::{INFINITE_TIME, calc_time_to_think}, engine::{Engine, PLY_LIMIT}, eval::{HCEval, HCWeights}, lookups::DIV_LOOKUP};
+use crate::{bitboard::{GetBit, PopBit}, board::{Board, grb, transform_move, transform_move_back}, clock::{INFINITE_TIME, calc_time_to_think}, engine::{Engine, PLY_LIMIT}, eval::{HCEval, HCWeights, eval_failtest}, lookups::DIV_LOOKUP};
 
 
 pub fn uci_loop() -> bool {
@@ -18,7 +18,12 @@ pub fn uci_loop() -> bool {
         let mut engine = Engine::default();
         engine.abort = Arc::clone(&abort);
         engine.ponder = Arc::clone(&ponder);
-        let eval = HCEval::compile(HCWeights::default());
+        let eval = HCEval::compile(&HCWeights::default());
+
+        let eval_is_failing = eval_failtest(&eval, false);
+        if eval_is_failing {
+            println!("# Eval does NOT pass the tests, something is broken.");
+        }
 
         for input in rx {
             let cmd = input.split_whitespace().collect::<Vec<&str>>();

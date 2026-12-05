@@ -66,7 +66,7 @@ impl Default for Engine {
 }
 
 impl Engine {
-    pub fn init<W: Weights>(w: W) -> Self {
+    pub fn init<W: Weights>(w: &W) -> Self {
         let mut engine = Engine::default();
         engine.lmr_params = w.get_lmr_params();
         engine
@@ -357,7 +357,7 @@ use super::*;
         let mut board = Board::default();
         let mut engine = Engine::default();
         let mut cnt = 0;
-        let eval = HCEval::compile(HCWeights::default());
+        let eval = HCEval::compile(&HCWeights::default());
         while board.status > 2 {
             let response = engine.go(&mut board, &eval, 0, 2, 0);
             cnt += 1;
@@ -373,7 +373,7 @@ use super::*;
     fn engine_depth_4() {
         let mut board = Board::default();
         let mut engine = Engine::default();
-        let eval = HCEval::compile(HCWeights::default());
+        let eval = HCEval::compile(&HCWeights::default());
         while board.status > 2 {
             let response = engine.go(&mut board, &eval, 0, 4, 0);
             board.make_move(response.mov);
@@ -385,7 +385,7 @@ use super::*;
     fn engine_depth_6() {
         let mut board = Board::default();
         let mut engine = Engine::default();
-        let eval = HCEval::compile(HCWeights::default());
+        let eval = HCEval::compile(&HCWeights::default());
         while board.status > 2 {
             let response = engine.go(&mut board, &eval, 0, 6, 0);
             board.make_move(response.mov);
@@ -397,7 +397,7 @@ use super::*;
     fn engine_depth_8() {
         let mut board = Board::default();
         let mut engine = Engine::default();
-        let eval = HCEval::compile(HCWeights::default());
+        let eval = HCEval::compile(&HCWeights::default());
         while board.status > 2 {
             let response = engine.go(&mut board, &eval, 0, 8, 0);
             board.make_move(response.mov);

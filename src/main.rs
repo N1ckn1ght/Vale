@@ -5,10 +5,11 @@ mod eval;
 mod engine;
 mod clock;
 mod uci;
+mod etourn;
 
 use std::io::stdin;
 
-use crate::uci::uci_loop;
+use crate::{etourn::etourn_loop, uci::uci_loop};
 
 
 fn main() {
@@ -27,9 +28,12 @@ fn main() {
                     },
                     "human" => {
                         println!("Sorry, I'll reimplement this\nUse `uci` for now, `print` is available")
+                    },
+                    "etourn" => {
+                        quit = etourn_loop();
                     }
                     _ => {
-                        println!("Error (usage: uci | human | quit)");
+                        println!("Error (usage: uci | human | etourn | quit)");
                     }
                 };
             }

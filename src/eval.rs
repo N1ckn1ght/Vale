@@ -1,4 +1,4 @@
-use std::cmp::min;
+use std::{array, cmp::min};
 
 use crate::{bitboard::PopBit, board::{Board, transform_move}, engine::{EVAL_PRE_MATE, Eval, Weights}, lookups::{POS_CNT, POS_MASK, SUB_LOOKUP, WIN_LOOKUP, gen_local_map}};
 
@@ -9,6 +9,7 @@ impl Eval for HCEval {
     }
 }
 
+#[derive(Debug, PartialEq)]
 pub struct HCWeights {
     pub dividers: [i32; 5],       // The closest line to win doesn't get divided. Next is divided by div[0], next by div[1], etc., up to 5 additional lines.
     pub pos_score: [[u8; 9]; 4],
@@ -24,7 +25,7 @@ pub struct HCEval {
 }
 
 impl HCEval {
-    pub fn compile(w: HCWeights) -> Self {
+    pub fn compile(w: &HCWeights) -> Self {
         // TODO: add sanity check for weights
         // btw currently you can test results using `eval_failtest` function
 
@@ -250,5 +251,25 @@ impl Default for HCWeights {
 impl Weights for HCWeights {
     fn get_lmr_params(&self) -> [usize; 3] {
         self.lmr_params
+    }
+}
+
+impl HCWeights {
+    pub fn inline(params: &[&str; 48]) -> Self {
+        let dividers: [i32; 5] = array::from_fn(|i| {
+            params[i].parse::<i32>().unwrap()
+        });
+        let pos_score: [[u8; 9]; 4] = array::from_fn(|i| {
+            array::from_fn(|j| {
+                params[5 + i * 9 + j].parse::<u8>().unwrap()
+            })
+        });
+        let sc_limits: [u8; 4] = array::from_fn(|i| {
+            params[41 + i].parse::<u8>().unwrap()
+        });
+        let lmr_params: [usize; 3] = array::from_fn(|i| {
+            params[45 + i].parse::<usize>().unwrap()
+        });
+        Self {dividers, pos_score, sc_limits, lmr_params}
     }
 }
