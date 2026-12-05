@@ -1,38 +1,44 @@
 mod bitboard;
 mod lookups;
 mod board;
-mod weights;
+mod eval;
 mod engine;
-mod interface;
+mod clock;
+mod uci;
 
-use std::time::Instant;
-use crate::{board::Board, engine::LOCAL_SCORES, interface::user_box};
+use std::io::stdin;
+
+use crate::uci::uci_loop;
 
 
 fn main() {
-    println!("# Hello, world!");
-    println!("# Generating Lookup tables...");
-    let _ = &LOCAL_SCORES.0;
-    let _ = &LOCAL_SCORES.1;
-    println!("# Force init completed.");
-    println!("\n\n\n\n\n\n\n");
+    let mut quit = false;
+    loop {
+        let mut input = String::new();
+        match stdin().read_line(&mut input) {
+            Ok(_goes_into_input_above) => {
+                let line = input.to_lowercase();
+                match line.trim() {
+                    "quit" => {
+                        quit = true;
+                    },
+                    "uci" => {
+                        quit = uci_loop();
+                    },
+                    "human" => {
+                        println!("Sorry, I'll reimplement this\nUse `uci` for now, `print` is available")
+                    }
+                    _ => {
+                        println!("Error (usage: uci | human | quit)");
+                    }
+                };
+            }
+            Err(_no_updates_is_fine) => {
 
-    // perft(8);
-    // println!("(results are a bit skewed because of user_box right after perft idk)\n");
-    user_box();
-}
-
-fn perft(x: u8) {
-    let mut board = Board::default();
-
-    let timer = Instant::now();
-    let mut mvc: u64 = 0;
-    for i in 1..=x {
-        let cmvc = board.perft(i);
-        println!("depth = {}, legal moves counted = {}", i, cmvc);
-        mvc += cmvc;
+            }
+        }
+        if quit {
+            break;
+        }
     }
-    let time = timer.elapsed().as_millis() as u64;
-    println!("moves = {}, time = {} ms", mvc, time);
-    println!("speed = {}.{}mps", mvc / time / 1000, mvc / time % 1000);
 }
