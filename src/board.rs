@@ -301,6 +301,15 @@ impl Board {
         self.turn = !self.turn;
     }
 
+    pub fn try_make_move(&mut self, mov: u8) -> bool {
+        let legals = self.generate_legal_moves();
+        if mov > 80 || !legals.get_bit(mov) == 0 {
+            return false;
+        }
+        self.make_move(mov);
+        true
+    }
+
     pub fn undo_move(&mut self) {
         self.turn = !self.turn;
         let mov = self.moves.pop().unwrap();
@@ -310,6 +319,14 @@ impl Board {
         self.global[2].del_bit(dl);
         self.status = 3;
         self.lwbits &= !SUB_LOOKUP[dl as usize];
+    }
+
+    pub fn try_undo_move(&mut self) -> bool {
+        if self.moves.is_empty() {
+            return false;
+        }
+        self.undo_move();
+        true
     }
 
     /* Debug and benchmarking */
@@ -370,7 +387,6 @@ pub fn transform_move_back(mov: u8) -> String {
 pub fn grb(rank: u8, file: u8) -> u8 {
     (rank / 3) * 27 + (rank % 3) * 3 + (file / 3) * 9 + (file % 3)
 }
-
 
 
 #[cfg(test)]
