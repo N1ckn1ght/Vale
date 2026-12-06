@@ -43,7 +43,7 @@ fn main() {
             }
         }
 
-        let (mov, _) = engine.search(&mut board, Some(95), None, &xs, &os);
+        let (mov, _) = engine.search(&mut board, 95, None, &xs, &os);
         board.make_move(mov);
         let (r, c) = transform_move_back(mov);
         println!("{} {}", r, c);
@@ -80,8 +80,7 @@ pub struct Engine {
     mate:     bool,                          // is mate detected
 
     /* Interface related */
-    pub post: bool,
-    pub evm:  bool
+    pub post: bool
 }
 
 impl Default for Engine {
@@ -97,8 +96,7 @@ impl Default for Engine {
             tpv_len: [0; PLY_LIMIT],
             td: 0,
             mate: false,
-            post: true,
-            evm: false
+            post: true
         }
     }
 }
@@ -108,14 +106,12 @@ impl Engine {
         if self.ts.elapsed().as_millis() > self.tl {
             self.abort = true;
         }
-
-        // add comms here
     }
 
     // pass board clone
-    pub fn search(&mut self, board: &mut Board, time_limit_ms: Option<u128>, depth_limit: Option<usize>, XS: &[u8], OS: &[u8]) -> (u8, i32) {
+    pub fn search(&mut self, board: &mut Board, time_limit_ms: u128, depth_limit: Option<usize>, XS: &[u8], OS: &[u8]) -> (u8, i32) {
         self.ts = Instant::now();
-        self.tl = time_limit_ms.unwrap_or(31_536_000_000);
+        self.tl = time_limit_ms;
         let dl = (depth_limit.unwrap_or(PLY_LIMIT) & !1).clamp(1, PLY_LIMIT) as i8;  // must be an even number
         self.abort = false;
         self.nodes = 0;
@@ -154,7 +150,6 @@ impl Engine {
             } else {
                 break;
             }
-            self.post(score);
 
             self.td += 2;
             if self.td > dl || self.ts.elapsed().as_millis() > self.tl {
@@ -231,10 +226,10 @@ impl Engine {
 
                 let mut score = if depth < 3 || i < deep_moves {
                     alpha + 1  // force recheck as if LMR failed
-                } else if i < (deep_moves + 2) {
+                } else if i < deep_moves {
                     -self.negamax(board, -beta, -alpha, depth - 2, XS, OS)
                 } else {
-                    -self.negamax(board, -beta, -alpha, depth - 2 - (depth > 3) as i8 - ((depth > 4) && (i > 18)) as i8, XS, OS)
+                    -self.negamax(board, -beta, -alpha, depth - 2 - ((depth > 3) && (i > 4)) as i8 - ((depth > 4) && (i > 9)) as i8, XS, OS)
                 };
 
                 if score > alpha {
@@ -303,20 +298,6 @@ impl Engine {
 
         alpha  // fail low, we won't choose the branch led to this move
     }
-
-    pub fn post(&self, score: i32) {
-        // if self.post {
-        //     if self.evm {
-        //         print!("depth {} / {} / ms {} / nodes {} / pv:", self.td, score, self.ts.elapsed().as_millis(), self.nodes);
-        //     } else {
-        //         print!("depth {} / {} / ms {} / nodes {} / pv:", self.td, &format_eval(score), self.ts.elapsed().as_millis(), self.nodes);
-        //     }
-        //     for (_, mov) in self.tpv[0].iter().enumerate().take(max(self.tpv_len[0], 1)) {
-        //         print!(" {}", transform_move_back(*mov));
-        //     }
-        //     println!();
-        // }
-    }
 }
 
 // Before calling this function, search MUST determine if the game already ended!
@@ -360,8 +341,8 @@ pub fn eval(board: &Board, XS: &[u8], OS: &[u8]) -> i32 {
     olines.reverse();
 
     /* Eval function itself */
-    score += xlines[0] + xlines[1] / 4 + xlines[2] / 16 + xlines[3] / 64 + xlines[4] / 256 + xlines[5] / 1024;
-    score -= olines[0] + olines[1] / 4 + olines[2] / 16 + olines[3] / 64 + olines[4] / 256 + olines[5] / 1024;
+    score += xlines[0] + xlines[1] / 4 + xlines[2] / 32 + xlines[3] / 128 + xlines[4] / 512 + xlines[5] / 1024;
+    score -= olines[0] + olines[1] / 4 + olines[2] / 32 + olines[3] / 128 + olines[4] / 512 + olines[5] / 1024;
 
     score
 }
