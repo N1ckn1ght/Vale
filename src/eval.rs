@@ -52,30 +52,28 @@ impl HCEval {
                 continue;
             }
 
-            if xls[permut] == 0 {
-                xls[permut] = w.pos_score[1][((xl >> POS_CNT[1]) & POS_MASK) as usize]
-                    + w.pos_score[2][((xl >> POS_CNT[2]) & POS_MASK) as usize]
-                    + w.pos_score[3][((xl >> POS_CNT[3]) & POS_MASK) as usize];
-                if (xl >> POS_CNT[1]) & POS_MASK != 0 {
-                    xls[permut] = min(xls[permut], w.sc_limits[1]);
-                } else if (xl >> POS_CNT[2]) & POS_MASK != 0 {
-                    xls[permut] = min(xls[permut], w.sc_limits[2]);
-                } else {
-                    xls[permut] = min(xls[permut], w.sc_limits[3]);
-                }
+            xls[permut] = w.pos_score[1][((xl >> POS_CNT[1]) & POS_MASK) as usize]
+                + w.pos_score[2][((xl >> POS_CNT[2]) & POS_MASK) as usize]
+                + w.pos_score[3][((xl >> POS_CNT[3]) & POS_MASK) as usize];
+            if (xl >> POS_CNT[1]) & POS_MASK != 0 {
+                xls[permut] = min(xls[permut], w.sc_limits[1]);
+            } else if (xl >> POS_CNT[2]) & POS_MASK != 0 {
+                xls[permut] = min(xls[permut], w.sc_limits[2]);
+            } else {
+                xls[permut] = min(xls[permut], w.sc_limits[3]);
             }
-            if ols[permut] == 0 {
-                ols[permut] = w.pos_score[1][((ol >> POS_CNT[1]) & POS_MASK) as usize]
-                    + w.pos_score[2][((ol >> POS_CNT[2]) & POS_MASK) as usize]
-                    + w.pos_score[3][((ol >> POS_CNT[3]) & POS_MASK) as usize];
-                if (ol >> POS_CNT[1]) & POS_MASK != 0 {
-                    ols[permut] = min(ols[permut], w.sc_limits[1]);
-                } else if (ol >> POS_CNT[2]) & POS_MASK != 0 {
-                    ols[permut] = min(ols[permut], w.sc_limits[2]);
-                } else {
-                    ols[permut] = min(ols[permut], w.sc_limits[3]);
-                }
+
+            ols[permut] = w.pos_score[1][((ol >> POS_CNT[1]) & POS_MASK) as usize]
+                + w.pos_score[2][((ol >> POS_CNT[2]) & POS_MASK) as usize]
+                + w.pos_score[3][((ol >> POS_CNT[3]) & POS_MASK) as usize];
+            if (ol >> POS_CNT[1]) & POS_MASK != 0 {
+                ols[permut] = min(ols[permut], w.sc_limits[1]);
+            } else if (ol >> POS_CNT[2]) & POS_MASK != 0 {
+                ols[permut] = min(ols[permut], w.sc_limits[2]);
+            } else {
+                ols[permut] = min(ols[permut], w.sc_limits[3]);
             }
+
         }
 
         Self {
@@ -238,10 +236,10 @@ impl Default for HCWeights {
         // defaults from v0.1.1-beta
         Self {
             dividers: [4, 16, 64, 256, 1024],
-            pos_score: [[   0, 128, 128, 128, 128, 128, 128, 128, 128],
-                        [   0,  32,  64,  64,  64,  64,  64,  64,  64],
-                        [   0,  16,  20,  24,  32,  32,  32,  32,  32],
-                        [   0,   1,   4,   6,   8,  10,  12,  16,  16]],
+            pos_score: [[   0, 128, 128, 128, 128, 128, 128, 128, 128],   // the board is won (ONLY [0][1] is used)
+                        [   0,  32,  64,  64,  64,  64,  64,  64,  64],   // amount of 2/3 attacks, unblocked
+                        [   0,  16,  20,  24,  32,  32,  32,  32,  32],   // amount of 1/3 attacks, unblocked
+                        [   0,   1,   4,   6,   8,  10,  12,  16,  16]],  // amount of attack possibilities (0/3), unblocked
             sc_limits: [128, 64, 32, 16],
             lmr_params: [2, 0, 18]
         }
@@ -255,21 +253,49 @@ impl Weights for HCWeights {
 }
 
 impl HCWeights {
-    pub fn inline(params: &[&str; 48]) -> Self {
+    pub fn inline(params: &[&str; 37]) -> Self {
+        // first 5 values are dividers, e.g. 4 16 64 256 1024
         let dividers: [i32; 5] = array::from_fn(|i| {
             params[i].parse::<i32>().unwrap()
         });
+        // pos_score[0][1] is being read (since only it's being used at all in the [0] scenario), keep it 128
+        let first_score = params[5].parse::<u8>().unwrap();
+        // zeroes are set manually, don't need to pass zeroes, so pos[1][1...], pos[2][1...], 8 values per each row.
         let pos_score: [[u8; 9]; 4] = array::from_fn(|i| {
             array::from_fn(|j| {
-                params[5 + i * 9 + j].parse::<u8>().unwrap()
+                match (i, j) {
+                    (0, 0) => 0,
+                    (0, _) => first_score,
+                    (_, 0) => 0,
+                    _ => params[6 + (i - 1) * 8 + (j - 1)]
+                        .parse::<u8>()
+                        .unwrap(),
+                }
             })
         });
+        // pass sc_limits accordant to pos_scores you set, e.g. 128 64 32 16
         let sc_limits: [u8; 4] = array::from_fn(|i| {
-            params[41 + i].parse::<u8>().unwrap()
+            params[30 + i].parse::<u8>().unwrap()
         });
+        // actual weights for engine late move reduction technique, look at its implementation
         let lmr_params: [usize; 3] = array::from_fn(|i| {
-            params[45 + i].parse::<usize>().unwrap()
+            params[34 + i].parse::<usize>().unwrap()
         });
+        // so, default: 4 16 64 256 1024 128 32 64 64 64 64 64 64 64 16 20 24 32 32 32 32 32 1 4 6 8 10 12 16 16 128 64 32 16 2 0 18
         Self {dividers, pos_score, sc_limits, lmr_params}
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hcweights_inline() {
+        let s = "4 16 64 256 1024 128 32 64 64 64 64 64 64 64 16 20 24 32 32 32 32 32 1 4 6 8 10 12 16 16 128 64 32 16 2 0 18".split_whitespace().collect::<Vec<&str>>();
+        let w1 = HCWeights::default();
+        let w2 = HCWeights::inline((&s[0..37]).try_into().unwrap());
+        assert_eq!(w1, w2);
     }
 }
