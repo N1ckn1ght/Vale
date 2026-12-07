@@ -289,7 +289,7 @@ fn listen(tx: &Sender<String>, abort: Arc<AtomicBool>, ponder: Arc<AtomicBool>) 
 }
 
 fn parse_apply_moves(moves: &[&str], engine: &mut Engine) {
-    let moves = moves.concat();  // maybe I shouldn't just split and concat? Maybe.
+    let moves = moves.join(" ");  // maybe I shouldn't just split and concat? Maybe.
     engine.set_history(&moves);
 }
 

@@ -1,4 +1,4 @@
-use std::{cmp::{Reverse, max}, sync::{Arc, atomic::{AtomicBool, Ordering}}, thread, time::{Duration, Instant}};
+use std::{cmp::{Reverse, max, min}, sync::{Arc, atomic::{AtomicBool, Ordering}}, thread, time::{Duration, Instant}};
 use crate::{bitboard::{GetBit, PopBit}, board::{Board, transform_move_back}, eval::HCWeights, lookups::{DIV_LOOKUP, MOD_LOOKUP}, zobrist::Zobrist};
 
 
@@ -12,6 +12,8 @@ pub const PLY_LIMIT: usize = 81;
 pub const EVAL_INF: i32 = 1_073_741_824;
 pub const EVAL_MATE: i32 = 536_870_912;
 pub const EVAL_PRE_MATE: i32 = EVAL_MATE - 512;
+
+pub const HASH_THRESH: i8 = 4;  // the search depth has to be above it to try and store hash
 
 
 pub trait Eval {
@@ -52,7 +54,9 @@ pub struct Engine {
     hash_bits:    u8,                            // the `n` from 2^n of the hash size
     hash:         Vec<He>,                       // stores hashed positions
     hash_mask:    u64,                           // mask to get the hash index fast
-    hash_cnt:     u64                            // amount of hashed positions stored
+    hash_cnt:     u64,                            // amount of hashed positions stored
+
+    hits: u64
 }
 
 impl Default for Engine {
@@ -78,7 +82,8 @@ impl Default for Engine {
             hash_bits: 21,
             hash: vec![He::default(); 1 << 21],
             hash_mask: (1 << 21) - 1,
-            hash_cnt: 0
+            hash_cnt: 0,
+            hits: 0
         }
     }
 }
@@ -145,6 +150,7 @@ impl Engine {
 
         self.post(score);
         let (st, sv) = Self::transform_score(score);
+        println!("hits: {}", self.hits);
         EngineOutput {
             mov: self.tpv[0][0],
             bestmove: transform_move_back(self.tpv[0][0]),
@@ -176,7 +182,8 @@ impl Engine {
     }
 
     pub fn make_move(&mut self, mov: u8) {
-        self.curhash = self.zobrist.hash_iter(self.curhash, mov, self.board.turn);
+        let prev_mov = *self.board.moves.last().unwrap_or(&0);
+        self.curhash = self.zobrist.hash_iter(self.curhash, mov, prev_mov, self.board.turn);
         self.board.make_move(mov);
     }
 
@@ -190,8 +197,10 @@ impl Engine {
     }
 
     pub fn undo_move(&mut self) {
-        self.curhash = self.zobrist.hash_iter(self.curhash, *self.board.moves.last().unwrap(), !self.board.turn);
+        let mov = *self.board.moves.last().unwrap();
         self.board.undo_move();
+        let prev_mov = *self.board.moves.last().unwrap_or(&0);
+        self.curhash = self.zobrist.hash_iter(self.curhash, mov, prev_mov, !self.board.turn);
     }
 
     pub fn try_undo(&mut self) -> bool {
@@ -244,6 +253,7 @@ impl Engine {
             let che = self.hash[hash_index];
             if che.depth >= depth {
                 if che.flag & HF_PRECISE != 0 {
+                    self.hits += 1;
                     if che.score < -EVAL_PRE_MATE {
                         return che.score + self.ply as i32;
                     } else if che.score > EVAL_PRE_MATE {
@@ -252,9 +262,11 @@ impl Engine {
                     return che.score;
                 }
                 if che.flag & HF_LOW != 0 && che.score <= alpha {
+                    self.hits += 1;
                     return alpha;
                 }
                 if che.flag & HF_HIGH != 0 && che.score >= beta {
+                    self.hits += 1;
                     return beta;
                 }
             }
@@ -312,6 +324,7 @@ impl Engine {
                 deep_moves -= 1;
             }
 
+            let mut hf_cur = HF_LOW;
             for (i, (mov, _)) in presort.iter().enumerate() {
                 self.ply += 1;
                 self.make_move(*mov);
@@ -347,6 +360,7 @@ impl Engine {
 
                 if score > alpha {
                     alpha = score;
+                    hf_cur = HF_PRECISE;
 
                     self.tpv[self.ply][self.ply] = *mov;
                     let mut next = self.ply + 1;
@@ -357,9 +371,29 @@ impl Engine {
                     self.tpv_len[self.ply] = self.tpv_len[self.ply + 1];
 
                     if alpha >= beta {
+                        // hash usage (1/2)
+                        if self.curhash == self.hash[hash_index].hash || depth > min(self.hash[hash_index].depth, HASH_THRESH) {
+                            // basically,
+                            // if we hit the same hash,
+                            // or if our index (truncated) hash actually has a different hash stored OR no hash at all,
+                            // but out depth is greater than it and at least 5
+                            if self.hash[hash_index].depth == 0 {
+                                self.hash_cnt += 1;  // we're adding a new pos, it goes to hashfull
+                            }
+                            self.hash[hash_index] = He::new(self.curhash, score, depth, HF_HIGH);  // fail high
+                        }
+
                         return beta;  // fail high, opponent will not choose the branch led to this move
                     }
                 }
+            }
+
+            // hash usage (1/2)
+            if self.curhash == self.hash[hash_index].hash || depth > min(self.hash[hash_index].depth, HASH_THRESH) {
+                if self.hash[hash_index].depth == 0 {
+                    self.hash_cnt += 1;  // we're adding a new pos, it goes to hashfull
+                }
+                self.hash[hash_index] = He::new(self.curhash, alpha, depth, hf_cur);  // fail high
             }
         } else {
             while legals != 0 {
