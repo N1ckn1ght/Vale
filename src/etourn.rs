@@ -104,8 +104,8 @@ pub fn etourn_loop() -> bool {
                         }
                         // println!("{}", board.export_history(0));
 
-                        eng0.clear();
-                        eng1.clear();
+                        eng0.clear(true);
+                        eng1.clear(true);
 
                         while eng1.board.status == 3 {
                             // if black (second player) to move (now they are changed)
@@ -168,7 +168,7 @@ fn failtest(w: &HCWeights) -> bool {
         return true;
     }
 
-    eng.clear();
+    eng.clear(true);
     while eng.board.status == 3 {
         let res = eng.go(&e, INFINITE_TIME, 2, 0).mov;
         eng.make_move(res);
@@ -177,7 +177,7 @@ fn failtest(w: &HCWeights) -> bool {
         return true;
     }
 
-    eng.clear();
+    eng.clear(true);
     while eng.board.status == 3 {
         let res = eng.go(&e, INFINITE_TIME, 2, 0).mov;
         eng.make_move(res);
@@ -186,7 +186,7 @@ fn failtest(w: &HCWeights) -> bool {
         return true;
     }
 
-    eng.clear();
+    eng.clear(true);
     while eng.board.status == 3 {
         let res = eng.go(&e, INFINITE_TIME, 2, 0).mov;
         eng.make_move(res);

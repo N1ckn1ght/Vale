@@ -47,8 +47,12 @@ pub struct Engine {
     pub do_post:  bool,                          // if false, won't print anything ever
 
     /* Zobrist */
-    zobrist:      Zobrist,
-    curhash:      u64                            // cache_iter costs 1, so no need to store a vector for this
+    zobrist:      Zobrist,                       // has hash_new, hash_iter methods
+    curhash:      u64,                           // hash_iter costs 1, so no need to store a vector for this
+    hash_bits:    u8,                            // the `n` from 2^n of the hash size
+    hash:         Vec<He>,                       // stores hashed positions
+    hash_mask:    u64,                           // mask to get the hash index fast
+    hash_cnt:     u64                            // amount of hashed positions stored
 }
 
 impl Default for Engine {
@@ -71,6 +75,10 @@ impl Default for Engine {
             do_post: true,
             zobrist: Zobrist::default(),
             curhash: 0,
+            hash_bits: 21,
+            hash: vec![He::default(); 1 << 21],
+            hash_mask: (1 << 21) - 1,
+            hash_cnt: 0
         }
     }
 }
@@ -148,23 +156,27 @@ impl Engine {
 
     /* Use these functions instead of Board itself, unless you wish to have hash corruption */
 
-    pub fn clear(&mut self) {
+    /// Pass true/false whether it should also forget all hashed positions
+    pub fn clear(&mut self, clear_hash: bool) {
         self.board.clear();
         self.curhash = 0;
+        if clear_hash {
+            self.clear_hash();
+        }
     }
 
     pub fn set_history(&mut self, moves: &str) {
         self.board.import_history(moves);
-        self.curhash = self.zobrist.cache_new(&self.board);
+        self.curhash = self.zobrist.hash_new(&self.board);
     }
 
     pub fn set_ken(&mut self, ken: &str) {
         self.board.import_ken(ken);
-        self.curhash = self.zobrist.cache_new(&self.board);
+        self.curhash = self.zobrist.hash_new(&self.board);
     }
 
     pub fn make_move(&mut self, mov: u8) {
-        self.curhash = self.zobrist.cache_iter(self.curhash, mov, self.board.turn);
+        self.curhash = self.zobrist.hash_iter(self.curhash, mov, self.board.turn);
         self.board.make_move(mov);
     }
 
@@ -178,7 +190,7 @@ impl Engine {
     }
 
     pub fn undo_move(&mut self) {
-        self.curhash = self.zobrist.cache_iter(self.curhash, *self.board.moves.last().unwrap(), !self.board.turn);
+        self.curhash = self.zobrist.hash_iter(self.curhash, *self.board.moves.last().unwrap(), !self.board.turn);
         self.board.undo_move();
     }
 
@@ -189,6 +201,17 @@ impl Engine {
         }
         self.undo_move();
         true
+    }
+
+    pub fn set_hash_size(&mut self, megabytes: u32) {
+        self.hash_bits = He::calc_hash_bits(megabytes);
+        self.hash_mask = (1 << self.hash_bits) - 1;
+        self.clear_hash();
+    }
+
+    pub fn clear_hash(&mut self) {
+        self.hash = vec![He::default(); 1 << self.hash_bits];
+        self.hash_cnt = 0;
     }
 
     /* Private engine functions */
@@ -211,12 +234,31 @@ impl Engine {
     }
 
     fn negamax<E: Eval>(&mut self, eval: &E, mut alpha: i32, beta: i32, depth: i8) -> i32 {
-        if self.nodes & NODES_BETWEEN_UPDATES == 0 {
-            self.update();
-        }
-
+        self.update();
         self.nodes += 1;
+
         self.tpv_len[self.ply] = self.ply;
+
+        let hash_index = (self.curhash & self.hash_mask) as usize;
+        if self.ply != 0 && beta < alpha + 2 && self.curhash == self.hash[hash_index].hash {
+            let che = self.hash[hash_index];
+            if che.depth >= depth {
+                if che.flag & HF_PRECISE != 0 {
+                    if che.score < -EVAL_PRE_MATE {
+                        return che.score + self.ply as i32;
+                    } else if che.score > EVAL_PRE_MATE {
+                        return che.score - self.ply as i32;
+                    }
+                    return che.score;
+                }
+                if che.flag & HF_LOW != 0 && che.score <= alpha {
+                    return alpha;
+                }
+                if che.flag & HF_HIGH != 0 && che.score >= beta {
+                    return beta;
+                }
+            }
+        }
 
         match self.board.status {
             3 => {},
@@ -360,8 +402,9 @@ impl Engine {
         if self.do_post {
             let time = self.ts.elapsed().as_millis() as u64;
             let nps = self.nodes * 1000 / time.max(1);
+            let hashfull = self.hash_cnt * 1000 / (1 << self.hash_bits);
             let (st, sv) = Self::transform_score(score);
-            print!("info depth {} score {} {} nodes {} nps {} time {} pv", self.td, st, sv, self.nodes, nps, time);
+            print!("info depth {} score {} {} nodes {} nps {} hashfull {} time {} pv", self.td, st, sv, self.nodes, nps, hashfull, time);
             for (_, mov) in self.tpv[0].iter().enumerate().take(max(self.tpv_len[0], 1)) {
                 print!(" {}", transform_move_back(*mov));
             }
@@ -375,7 +418,8 @@ impl Engine {
         }
         let time = self.ts.elapsed().as_millis() as u64;
         let nps = self.nodes * 1000 / time.max(1);
-        println!("info nodes {} nps {}", self.nodes, nps);
+        let hashfull = self.hash_cnt * 1000 / (1 << self.hash_bits);
+        println!("info nodes {} nps {} hashfull {}", self.nodes, nps, hashfull);
     }
 
     fn transform_score(score: i32) -> (String, i32) {
@@ -399,6 +443,36 @@ pub struct EngineOutput {
     pub ponder: String,      // returns next expected move in a1-h9 format
     pub score_type: String,  // score <-> (moves until) mate
     pub score_value: i32
+}
+
+const HF_PRECISE: u8 = 0b001;
+const HF_LOW: u8 = 0b010;
+const HF_HIGH: u8 = 0b100;
+
+#[repr(align(16))]  // 128-bit align
+#[derive(Copy, Clone, Default)]
+pub struct He {
+    pub hash: u64,   // it's possible to split hash in upper/lower u32 bits part if needed 96-bit align
+    pub score: i32,
+    pub depth: i8,
+    pub flag: u8
+}
+
+impl He {
+    pub fn new(hash: u64, score: i32, depth: i8, flag: u8) -> Self {
+        He {
+            hash,
+            score,
+            depth,
+            flag
+        }
+    }
+
+    pub fn calc_hash_bits(megabytes: u32) -> u8 {
+        let eh = 128;
+        let rsz = ((megabytes as u64) * 8 * 1024 * 1024).div_ceil(eh);
+        (63 - rsz.leading_zeros()) as u8
+    }
 }
 
 

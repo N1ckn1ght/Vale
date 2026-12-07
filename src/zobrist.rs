@@ -32,7 +32,7 @@ impl Default for Zobrist {
 }
 
 impl Zobrist {
-    pub fn cache_new(&self, board: &Board) -> u64 {
+    pub fn hash_new(&self, board: &Board) -> u64 {
         let mut hash = 0;
         let mut x = board.locals[0];
         let mut o = board.locals[1];
@@ -47,7 +47,7 @@ impl Zobrist {
         hash
     }
 
-    pub fn cache_iter(&self, prev_hash: u64, mov: u8, side: bool) -> u64 {
+    pub fn hash_iter(&self, prev_hash: u64, mov: u8, side: bool) -> u64 {
         prev_hash ^ self.hash_boards[side as usize][mov as usize]
     }
 }

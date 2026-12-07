@@ -34,7 +34,8 @@ pub fn uci_loop() -> bool {
                     }
                     match cmd[2].to_lowercase().as_str() {
                         "hash" => {
-                            // todo
+                            let mb = cmd[4].parse::<u32>().unwrap().clamp(1, 16384);
+                            engine.set_hash_size(mb);
                         },
                         _ => {
                             println!("Error (no such option): {}", cmd[2]);
@@ -42,7 +43,7 @@ pub fn uci_loop() -> bool {
                     }
                 },
                 "ucinewgame" => {
-                    engine.clear();
+                    engine.clear(true);
                 },
                 "position" => {
                     if cmd.len() < 2 {
@@ -70,7 +71,7 @@ pub fn uci_loop() -> bool {
                             parse_apply_moves(&cmd[last_index + 1..], &mut engine);
                         },
                         "startpos" => {
-                            engine.clear();
+                            engine.clear(false);
                             if cmd.len() < 4 {
                                 continue;
                             }
@@ -81,7 +82,7 @@ pub fn uci_loop() -> bool {
                             parse_apply_moves(&cmd[3..], &mut engine);
                         },
                         "moves" => {
-                            engine.clear();
+                            engine.clear(false);
                             if cmd.len() > 2 {
                                 parse_apply_moves(&cmd[2..], &mut engine);
                             }
@@ -295,6 +296,7 @@ fn parse_apply_moves(moves: &[&str], engine: &mut Engine) {
 fn print_greeting() {
     println!("id name Vale v0.2-beta");
     println!("id author N1ckn1ght");
+    println!("option name Hash type spin default 32 min 1 max 16384");
     println!("uciok");
 }
 
