@@ -33,16 +33,6 @@ impl Default for Board {
 }
 
 impl Board {
-    pub fn clear(&mut self) {
-        self.global = [0; 3];
-        self.locals = [0; 2];
-        self.status = 3;
-        self.turn = false;
-        self.history = Vec::with_capacity(MOV_CAP);
-        self.moves = Vec::with_capacity(MOV_CAP);
-        self.lwbits = !LF;
-    }
-
     pub fn import_ken(&mut self, ken: &str) {
         self.clear();
         let mut iter = ken.split(" ");
@@ -245,6 +235,16 @@ impl Board {
         free
     }
 
+    pub fn clear(&mut self) {
+        self.global = [0; 3];
+        self.locals = [0; 2];
+        self.status = 3;
+        self.turn = false;
+        self.history = Vec::with_capacity(MOV_CAP);
+        self.moves = Vec::with_capacity(MOV_CAP);
+        self.lwbits = !LF;
+    }
+
     pub fn make_move(&mut self, mov: u8) {
         let my_turn = self.turn as usize;
 
@@ -301,7 +301,8 @@ impl Board {
         self.turn = !self.turn;
     }
 
-    pub fn try_make_move(&mut self, mov: u8) -> bool {
+    #[allow(dead_code)]  // maybe you don't need an engine
+    pub fn try_move(&mut self, mov: u8) -> bool {
         let legals = self.generate_legal_moves();
         if mov > 80 || !legals.get_bit(mov) == 0 {
             return false;
@@ -321,7 +322,8 @@ impl Board {
         self.lwbits &= !SUB_LOOKUP[dl as usize];
     }
 
-    pub fn try_undo_move(&mut self) -> bool {
+    #[allow(dead_code)]  // maybe you don't need an engine
+    pub fn try_undo(&mut self) -> bool {
         if self.moves.is_empty() {
             return false;
         }

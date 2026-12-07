@@ -5,7 +5,7 @@ use crate::{bitboard::PopBit, board::{Board, transform_move}, engine::{EVAL_PRE_
 
 impl Eval for HCEval {
     fn eval(&self, board: &Board) -> i32 {
-        HCEval::eval(&self, board)
+        HCEval::eval(self, board)
     }
 }
 
@@ -228,7 +228,7 @@ pub fn eval_failtest<E: Eval>(eval: &E, post: bool) -> bool {
             print!("Eval failtest passed with code 0")
         }
     }
-    return fail;
+    fail
 }
 
 impl Default for HCWeights {

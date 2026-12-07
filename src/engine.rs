@@ -1,5 +1,5 @@
 use std::{cmp::{Reverse, max}, sync::{Arc, atomic::{AtomicBool, Ordering}}, thread, time::{Duration, Instant}};
-use crate::{bitboard::{GetBit, PopBit}, board::{Board, transform_move_back}, eval::HCWeights, lookups::{DIV_LOOKUP, MOD_LOOKUP}};
+use crate::{bitboard::{GetBit, PopBit}, board::{Board, transform_move_back}, eval::HCWeights, lookups::{DIV_LOOKUP, MOD_LOOKUP}, zobrist::Zobrist};
 
 
 // comms
@@ -26,6 +26,9 @@ pub trait Weights {
 ///
 /// Requires passed eval to function (along with some its additional weights for the search)
 pub struct Engine {
+    /* Game board */
+    pub board:    Board,                         // use engine methods whenever possible, don't touch the board
+
     /* Search trackers */
     ts:           Instant,                       // timer start
     tl:           u64,                           // time limit in ms
@@ -41,13 +44,18 @@ pub struct Engine {
     lmr_params:   [usize; 3],                    // late move reduction parameters, used in search(); set them from the SAME weights you pass to EVAL!
 
     /* Interface */
-    pub do_post:  bool                           // if false, won't print anything ever
+    pub do_post:  bool,                          // if false, won't print anything ever
+
+    /* Zobrist */
+    zobrist:      Zobrist,
+    curhash:      u64                            // cache_iter costs 1, so no need to store a vector for this
 }
 
 impl Default for Engine {
     // generate empty and ready to play board
     fn default() -> Engine {
         Engine {
+            board: Board::default(),
             ts: Instant::now(),
             tl: 0,
             nl: 0,
@@ -60,21 +68,23 @@ impl Default for Engine {
             td: 0,
             mate: false,
             lmr_params: HCWeights::default().lmr_params,
-            do_post: true
+            do_post: true,
+            zobrist: Zobrist::default(),
+            curhash: 0,
         }
     }
 }
 
 impl Engine {
     pub fn init<W: Weights>(w: &W) -> Self {
-        let mut engine = Engine::default();
-        engine.lmr_params = w.get_lmr_params();
-        engine
+        Self{
+            lmr_params: w.get_lmr_params(),
+            ..Self::default()
+        }
     }
 
     pub fn go<E: Eval>(
         &mut self,
-        board: &mut Board,
         eval: &E,
         time_limit_ms: u64,
         depth_target: i8,
@@ -94,7 +104,7 @@ impl Engine {
 
         let mut score = 0;
         loop {
-            let temp = self.negamax(board, eval, alpha, beta,self.td);
+            let temp = self.negamax(eval, alpha, beta,self.td);
             if self.abort.load(Ordering::Relaxed) {
                 // Abort signal reached.
                 break;
@@ -136,24 +146,71 @@ impl Engine {
         }
     }
 
+    /* Use these functions instead of Board itself, unless you wish to have hash corruption */
+
+    pub fn clear(&mut self) {
+        self.board.clear();
+        self.curhash = 0;
+    }
+
+    pub fn set_history(&mut self, moves: &str) {
+        self.board.import_history(moves);
+        self.curhash = self.zobrist.cache_new(&self.board);
+    }
+
+    pub fn set_ken(&mut self, ken: &str) {
+        self.board.import_ken(ken);
+        self.curhash = self.zobrist.cache_new(&self.board);
+    }
+
+    pub fn make_move(&mut self, mov: u8) {
+        self.curhash = self.zobrist.cache_iter(self.curhash, mov, self.board.turn);
+        self.board.make_move(mov);
+    }
+
+    pub fn try_move(&mut self, mov: u8) -> bool {
+        let legals = self.board.generate_legal_moves();
+        if mov > 80 || !legals.get_bit(mov) == 0 {
+            return false;
+        }
+        self.make_move(mov);
+        true
+    }
+
+    pub fn undo_move(&mut self) {
+        self.curhash = self.zobrist.cache_iter(self.curhash, *self.board.moves.last().unwrap(), !self.board.turn);
+        self.board.undo_move();
+    }
+
+    pub fn try_undo(&mut self) -> bool {
+        // should work for now
+        if self.curhash == 0 {
+            return false;
+        }
+        self.undo_move();
+        true
+    }
+
+    /* Private engine functions */
+
     fn update(&mut self) {
         if self.nl != 0 && self.nodes > self.nl {
             self.abort.store(true, Ordering::Relaxed);
         }
         if self.nodes & NODES_BETWEEN_UPDATES == 0 {
-            if self.ts.elapsed().as_millis() as u64 > self.tl {
-                self.abort.store(true, Ordering::Relaxed);
-            }
             if self.nodes & POST_INTERVAL == 0 {
                 self.post_regular();
             }
-        }
-        if self.ponder.load(Ordering::Relaxed) {
-            return;
+            if self.ponder.load(Ordering::Relaxed) {
+                return;
+            }
+            if self.ts.elapsed().as_millis() as u64 > self.tl {
+                self.abort.store(true, Ordering::Relaxed);
+            }
         }
     }
 
-    fn negamax<E: Eval>(&mut self, board: &mut Board, eval: &E, mut alpha: i32, beta: i32, depth: i8) -> i32 {
+    fn negamax<E: Eval>(&mut self, eval: &E, mut alpha: i32, beta: i32, depth: i8) -> i32 {
         if self.nodes & NODES_BETWEEN_UPDATES == 0 {
             self.update();
         }
@@ -161,19 +218,19 @@ impl Engine {
         self.nodes += 1;
         self.tpv_len[self.ply] = self.ply;
 
-        match board.status {
+        match self.board.status {
             3 => {},
             2 => { return 0; },
             _ => { return -EVAL_MATE + self.ply as i32 }
         }
 
-        let mut legals = board.generate_legal_moves();
+        let mut legals = self.board.generate_legal_moves();
 
         if depth == 0 || self.ply > PLY_LIMIT {
-            if board.turn {
-                return -eval.eval(board);
+            if self.board.turn {
+                return -eval.eval(&self.board);
             }
-            return eval.eval(board);
+            return eval.eval(&self.board);
         }
 
         // pre-sort on eval when it makes sense, so if depth > 1
@@ -184,9 +241,9 @@ impl Engine {
             let mut presort: Vec<(u8, i32)> = Vec::with_capacity(total_moves as usize);
             while legals != 0 {
                 let bit = legals.pop_bit();
-                board.make_move(bit);
-                let mut bscore = eval.eval(board);
-                board.undo_move();
+                self.make_move(bit);
+                let mut bscore = eval.eval(&self.board);
+                self.undo_move();
                 
                 if bit == self.tpv[0][self.ply] {
                     // principal variation goes first
@@ -196,9 +253,9 @@ impl Engine {
                     // "anchor" move should be looked into as well (the bit is not guaranteed to be empty)
                     bscore += EVAL_MATE >> 2;
                     deep_moves += 1;
-                } else if !board.moves.is_empty() {  // && DIV_LOOKUP[*board.moves.last().unwrap() as usize] == MOD_LOOKUP[bit as usize] {
-                    let gbit = DIV_LOOKUP[*board.moves.last().unwrap() as usize];
-                    if gbit == MOD_LOOKUP[bit as usize] && board.global[0].get_bit(gbit) == 0 && board.global[1].get_bit(gbit) == 0 && board.global[2].get_bit(gbit) == 0 {
+                } else if !self.board.moves.is_empty() {  // && DIV_LOOKUP[*board.moves.last().unwrap() as usize] == MOD_LOOKUP[bit as usize] {
+                    let gbit = DIV_LOOKUP[*self.board.moves.last().unwrap() as usize];
+                    if gbit == MOD_LOOKUP[bit as usize] && self.board.global[0].get_bit(gbit) == 0 && self.board.global[1].get_bit(gbit) == 0 && self.board.global[2].get_bit(gbit) == 0 {
                         // move that sends opponent into Zugswang should be looked into as well (the bit is not guaranteed to be emtpy)
                         bscore += EVAL_MATE >> 1;
                         deep_moves += 1;
@@ -215,15 +272,14 @@ impl Engine {
 
             for (i, (mov, _)) in presort.iter().enumerate() {
                 self.ply += 1;
-                board.make_move(*mov);
+                self.make_move(*mov);
 
                 let mut score = if depth < 3 || i < deep_moves {
                     alpha + 1  // force recheck as if LMR failed
                 } else if i < (deep_moves + self.lmr_params[0]) {
-                    -self.negamax(board, eval, -beta, -alpha, depth - 2)
+                    -self.negamax(eval, -beta, -alpha, depth - 2)
                 } else {
                     -self.negamax(
-                        board,
                         eval,
                         -beta,
                         -alpha,
@@ -234,13 +290,13 @@ impl Engine {
                 };
 
                 if score > alpha {
-                    score = -self.negamax(board, eval, -alpha - 1, -alpha, depth - 1);
+                    score = -self.negamax(eval, -alpha - 1, -alpha, depth - 1);
                     if score > alpha && score < beta {
-                        score = -self.negamax(board, eval, -beta, -alpha, depth - 1);
+                        score = -self.negamax(eval, -beta, -alpha, depth - 1);
                     }
                 }
 
-                board.undo_move();
+                self.undo_move();
                 self.ply -= 1;
 
                 if self.abort.load(Ordering::Relaxed) {
@@ -268,11 +324,11 @@ impl Engine {
                 let bit = legals.pop_bit();
 
                 self.ply += 1;
-                board.make_move(bit);
+                self.make_move(bit);
 
-                let score = -self.negamax(board, eval, -beta, -alpha, depth - 1);
+                let score = -self.negamax(eval, -beta, -alpha, depth - 1);
 
-                board.undo_move();
+                self.undo_move();
                 self.ply -= 1;
 
                 if self.abort.load(Ordering::Relaxed) {
@@ -354,54 +410,50 @@ use super::*;
 
     #[test]
     fn engine_depth_2() {
-        let mut board = Board::default();
         let mut engine = Engine::default();
         let mut cnt = 0;
         let eval = HCEval::compile(&HCWeights::default());
-        while board.status > 2 {
-            let response = engine.go(&mut board, &eval, 0, 2, 0);
+        while engine.board.status > 2 {
+            let response = engine.go(&eval, 0, 2, 0);
             cnt += 1;
             if cnt > 81 {
                 panic!();
             }
-            board.make_move(response.mov);
+            engine.make_move(response.mov);
         }
-        assert_ne!(board.status, 1);
+        assert_ne!(engine.board.status, 1);
     }
 
     #[test]
     fn engine_depth_4() {
-        let mut board = Board::default();
         let mut engine = Engine::default();
         let eval = HCEval::compile(&HCWeights::default());
-        while board.status > 2 {
-            let response = engine.go(&mut board, &eval, 0, 4, 0);
-            board.make_move(response.mov);
+        while engine.board.status > 2 {
+            let response = engine.go(&eval, 0, 4, 0);
+            engine.make_move(response.mov);
         }
-        assert_ne!(board.status, 1);
+        assert_ne!(engine.board.status, 1);
     }
 
     #[test]
     fn engine_depth_6() {
-        let mut board = Board::default();
         let mut engine = Engine::default();
         let eval = HCEval::compile(&HCWeights::default());
-        while board.status > 2 {
-            let response = engine.go(&mut board, &eval, 0, 6, 0);
-            board.make_move(response.mov);
+        while engine.board.status > 2 {
+            let response = engine.go(&eval, 0, 6, 0);
+            engine.make_move(response.mov);
         }
-        assert_ne!(board.status, 1);
+        assert_ne!(engine.board.status, 1);
     }
 
     #[test]
     fn engine_depth_8() {
-        let mut board = Board::default();
         let mut engine = Engine::default();
         let eval = HCEval::compile(&HCWeights::default());
-        while board.status > 2 {
-            let response = engine.go(&mut board, &eval, 0, 8, 0);
-            board.make_move(response.mov);
+        while engine.board.status > 2 {
+            let response = engine.go(&eval, 0, 8, 0);
+            engine.make_move(response.mov);
         }
-        assert_ne!(board.status, 1);
+        assert_ne!(engine.board.status, 1);
     }
 }

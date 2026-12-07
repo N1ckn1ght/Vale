@@ -1,6 +1,6 @@
 use std::io::stdin;
 
-use crate::{board::Board, clock::INFINITE_TIME, engine::{Engine, PLY_LIMIT}, eval::{HCEval, HCWeights, eval_failtest}};
+use crate::{clock::INFINITE_TIME, engine::{Engine, PLY_LIMIT}, eval::{HCEval, HCWeights, eval_failtest}};
 
 /// This is a testing framework loop, for trying different weights for the Eval/Engine
 /// 
@@ -58,8 +58,6 @@ pub fn etourn_loop() -> bool {
             "go" => {
                 for i in 0..cws.len() - 1 {
                     for j in i+1..cws.len() {
-                        let mut board = Board::default();
-
                         if lost[i] && lost[j] && ls {
                             continue;
                         }
@@ -75,67 +73,65 @@ pub fn etourn_loop() -> bool {
                         eng1.do_post = false;
                         let eva1 = HCEval::compile(&cws[j]);
 
-                        while board.status == 3 {
+                        // it's possible to make a separate board and check it but no reason
+                        while eng0.board.status == 3 {
                             // if black (second player) to move
-                            if board.turn {
-                                let res = eng1.go(
-                                    &mut board,
+                            let res = if eng0.board.turn {
+                                eng1.go(
                                     &eva1,
                                     INFINITE_TIME,
                                     PLY_LIMIT as i8,
                                     nl
-                                );
-                                board.make_move(res.mov);
+                                ).mov
                             } else {
-                                let res = eng0.go(
-                                    &mut board,
+                                eng0.go(
                                     &eva0,
                                     INFINITE_TIME,
                                     PLY_LIMIT as i8,
                                     nl
-                                );
-                                board.make_move(res.mov);
-                            }
+                                ).mov
+                            };
+                            eng0.make_move(res);
+                            eng1.make_move(res);
                         }
                         // first player, second player, status
-                        println!("result {} {} {}", cns[i], cns[j], board.status);
-                        if board.status == 0 {
+                        println!("result {} {} {}", cns[i], cns[j], eng0.board.status);
+                        if eng0.board.status == 0 {
                             lost[j] = true;
-                        } else if board.status == 1 {
+                        } else if eng0.board.status == 1 {
                             lost[i] = true;
                             lostw[i] = true;
                         }
                         // println!("{}", board.export_history(0));
 
-                        board.clear();
+                        eng0.clear();
+                        eng1.clear();
 
-                        while board.status == 3 {
+                        while eng1.board.status == 3 {
                             // if black (second player) to move (now they are changed)
-                            if board.turn {
-                                let res = eng0.go(
-                                    &mut board,
+                            let res = if eng1.board.turn {
+                                eng0.go(
                                     &eva0,
                                     INFINITE_TIME,
                                     PLY_LIMIT as i8,
                                     nl
-                                );
-                                board.make_move(res.mov);
+                                ).mov
                             } else {
-                                let res = eng1.go(
-                                    &mut board,
+                                eng1.go(
                                     &eva1,
                                     INFINITE_TIME,
                                     PLY_LIMIT as i8,
                                     nl
-                                );
-                                board.make_move(res.mov);
-                            }
+                                ).mov
+                            };
+                            eng0.make_move(res);
+                            eng1.make_move(res);
                         }
                         // second player, first player, status
-                        println!("result {} {} {}", cns[j], cns[i], board.status);
-                        if board.status == 0 {
+                        println!("result {} {} {}", cns[j], cns[i], eng1.board.status);
+                        if eng1.board.status == 0 {
                             lost[i] = true;
-                        } else if board.status == 1 {
+                        } else if eng1.board.status == 1 {
                             lostw[j] = true;
                             lost[j] = true;
                         }
@@ -162,107 +158,42 @@ fn failtest(w: &HCWeights) -> bool {
     if eval_failtest(&e, false) {
         return true;
     }
-    let mut board = Board::default();
-    let mut eng0 = Engine::init(w);
-    eng0.do_post = false;
-    let mut eng1 = Engine::init(w);
-    eng1.do_post = false;
-    while board.status == 3 {
-        if board.turn {
-            let res = eng1.go(
-                &mut board,
-                &e,
-                INFINITE_TIME,
-                2,
-                0
-            );
-            board.make_move(res.mov);
-        } else {
-            let res = eng0.go(
-                &mut board,
-                &e,
-                INFINITE_TIME,
-                2,
-                0
-            );
-            board.make_move(res.mov);
-        }
+    let mut eng = Engine::init(w);
+    eng.do_post = false;
+    while eng.board.status == 3 {
+        let res = eng.go(&e, INFINITE_TIME, 2, 0).mov;
+        eng.make_move(res);
     }
-    if board.status == 1 {
+    if eng.board.status == 1 {
         return true;
     }
-    board.clear();
-    while board.status == 3 {
-        if board.turn {
-            let res = eng1.go(
-                &mut board,
-                &e,
-                INFINITE_TIME,
-                4,
-                0
-            );
-            board.make_move(res.mov);
-        } else {
-            let res = eng0.go(
-                &mut board,
-                &e,
-                INFINITE_TIME,
-                4,
-                0
-            );
-            board.make_move(res.mov);
-        }
+
+    eng.clear();
+    while eng.board.status == 3 {
+        let res = eng.go(&e, INFINITE_TIME, 2, 0).mov;
+        eng.make_move(res);
     }
-    if board.status == 1 {
+    if eng.board.status == 1 {
         return true;
     }
-    while board.status == 3 {
-        if board.turn {
-            let res = eng1.go(
-                &mut board,
-                &e,
-                INFINITE_TIME,
-                6,
-                0
-            );
-            board.make_move(res.mov);
-        } else {
-            let res = eng0.go(
-                &mut board,
-                &e,
-                INFINITE_TIME,
-                6,
-                0
-            );
-            board.make_move(res.mov);
-        }
+
+    eng.clear();
+    while eng.board.status == 3 {
+        let res = eng.go(&e, INFINITE_TIME, 2, 0).mov;
+        eng.make_move(res);
     }
-    if board.status == 1 {
+    if eng.board.status == 1 {
         return true;
     }
-    while board.status == 3 {
-        if board.turn {
-            let res = eng1.go(
-                &mut board,
-                &e,
-                INFINITE_TIME,
-                8,
-                0
-            );
-            board.make_move(res.mov);
-        } else {
-            let res = eng0.go(
-                &mut board,
-                &e,
-                INFINITE_TIME,
-                8,
-                0
-            );
-            board.make_move(res.mov);
-        }
+
+    eng.clear();
+    while eng.board.status == 3 {
+        let res = eng.go(&e, INFINITE_TIME, 2, 0).mov;
+        eng.make_move(res);
     }
-    if board.status == 1 {
+    if eng.board.status == 1 {
         return true;
     }
+
     false
 }

@@ -21,6 +21,7 @@ pub trait PopBit<T> {
     fn pop_bit(&mut self) -> u8;
 }
 
+#[allow(dead_code)]
 pub trait SwapBits<T> {
     fn swap_bits(&mut self, first: u8, second: u8);
 }

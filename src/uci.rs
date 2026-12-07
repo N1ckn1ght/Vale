@@ -14,7 +14,6 @@ pub fn uci_loop() -> bool {
     let ponder_listener_clone = Arc::clone(&ponder);
 
     let handle = thread::spawn(move || {
-        let mut board = Board::default();
         let mut engine = Engine::default();
         engine.abort = Arc::clone(&abort);
         engine.ponder = Arc::clone(&ponder);
@@ -34,13 +33,16 @@ pub fn uci_loop() -> bool {
                         continue;
                     }
                     match cmd[2].to_lowercase().as_str() {
+                        "hash" => {
+                            // todo
+                        },
                         _ => {
                             println!("Error (no such option): {}", cmd[2]);
                         }
                     }
                 },
                 "ucinewgame" => {
-                    board.clear();
+                    engine.clear();
                 },
                 "position" => {
                     if cmd.len() < 2 {
@@ -61,14 +63,14 @@ pub fn uci_loop() -> bool {
                                 last_index += 1;
                             }
                             let ken = cmd[2..last_index].join(" ");
-                            board.import_ken(&ken);
+                            engine.set_ken(&ken);
                             if cmd.len() < last_index + 2 {
                                 continue;
                             }
-                            parse_apply_moves(&cmd[last_index + 1..], &mut board);
+                            parse_apply_moves(&cmd[last_index + 1..], &mut engine);
                         },
                         "startpos" => {
-                            board.clear();
+                            engine.clear();
                             if cmd.len() < 4 {
                                 continue;
                             }
@@ -76,12 +78,12 @@ pub fn uci_loop() -> bool {
                                 println!("Error (unexpected argument): {}", cmd[2]);
                                 continue;
                             }
-                            parse_apply_moves(&cmd[3..], &mut board);
+                            parse_apply_moves(&cmd[3..], &mut engine);
                         },
                         "moves" => {
-                            board.clear();
+                            engine.clear();
                             if cmd.len() > 2 {
-                                parse_apply_moves(&cmd[2..], &mut board);
+                                parse_apply_moves(&cmd[2..], &mut engine);
                             }
                         },
                         _ => {
@@ -98,12 +100,12 @@ pub fn uci_loop() -> bool {
                     let mut movestogo: Option<u64> = None;
                     let mut node_limit: u64 = 0;
                     let mut depth_limit: i8 = PLY_LIMIT as i8;
-                    let mut mate_flag = false;
-                    let mut searchmoves: Option<&[&str]> = None;
+                    // let mut mate_flag = false;
+                    // let mut searchmoves: Option<&[&str]> = None;
                     let mut ponder = false;
                     let mut show_eval = false;
 
-                    let mut last_arg_index = cmd.len();
+                    // let mut last_arg_index = cmd.len();
                     for (i, arg) in cmd.iter().enumerate().skip(1).rev() {
                         if GO_ARGS.contains(arg.to_lowercase().as_str()) {
                             match cmd[i].to_lowercase().as_str() {
@@ -136,7 +138,7 @@ pub fn uci_loop() -> bool {
                                 },
                                 "mate" => {
                                     depth_limit = (cmd[i + 1].parse::<usize>().unwrap().clamp(1, PLY_LIMIT >> 1) << 1) as i8;
-                                    mate_flag = true;
+                                    // mate_flag = true;
                                     movetime = Some(INFINITE_TIME);
                                 },
                                 "movetime" => {
@@ -153,27 +155,25 @@ pub fn uci_loop() -> bool {
                                     // -- unreachable in this implementation
                                 }
                             };
-                            last_arg_index = i;
+                            // last_arg_index = i;
                         }
                     }
 
                     engine.do_post = true;
                     engine.ponder.store(ponder, Ordering::Relaxed);
-                    let time = calc_time_to_think(board.turn, movetime, wtime, btime, winc, binc, movestogo);
+                    let time = calc_time_to_think(engine.board.turn, movetime, wtime, btime, winc, binc, movestogo);
 
-                    let res = engine.go(&mut board, &eval, time, depth_limit, node_limit);
+                    let res = engine.go(&eval, time, depth_limit, node_limit);
                     print!("bestmove {}", res.bestmove);
                     if show_eval {
                         print!(" score {} {}", res.score_type, res.score_value);
                     }
-                    if let mv = res.ponder {
-                        print!(" ponder {}", mv);
-                    }
+                    print!(" ponder {}", res.ponder);
                     println!();
                 },
                 "glm" => {
                     // custom non-uci command
-                    let mut mvs = board.generate_legal_moves();
+                    let mut mvs = engine.board.generate_legal_moves();
                     while mvs != 0 {
                         let mv = mvs.pop_bit();
                         print!("{} ", transform_move_back(mv));
@@ -181,7 +181,7 @@ pub fn uci_loop() -> bool {
                     println!();
                 },
                 "eval" => {
-                    println!("{}", eval.eval(&board));
+                    println!("{}", eval.eval(&engine.board));
                 },
                 "move" => {
                     // custom non-uci command
@@ -189,34 +189,34 @@ pub fn uci_loop() -> bool {
                         println!("Error (this argument requires parameter): move");
                         continue;
                     }
-                    let res = board.try_make_move(transform_move(cmd[1].to_lowercase().as_str(), board.generate_legal_moves()));
+                    let res = engine.try_move(transform_move(cmd[1].to_lowercase().as_str(), engine.board.generate_legal_moves()));
                     if !res {
                         println!("Error (illegal move): {}", cmd[1]);
                     }
                 },
                 "undo" => {
                     // custom non-uci command
-                    let res = board.try_undo_move();
+                    let res = engine.try_undo();
                     if !res {
                         println!("Error (no moves made): undo")
                     }
                 },
                 "status" => {
                     // custom non-uci command
-                    println!("{}", board.status);
+                    println!("{}", engine.board.status);
                 },
                 "quit" | "exit" => {
                     break;
                 },
                 "ken" => {
-                    println!("{}", board.export_ken());
+                    println!("{}", engine.board.export_ken());
                 },
                 "export" => {
                     let mut mode = 0;
                     if cmd.len() > 1 {
                         mode = cmd[1].parse::<u8>().unwrap_or(0).max(2);
                     }
-                    println!("{}", board.export_history(mode));
+                    println!("{}", engine.board.export_history(mode));
                 },
                 "perft" => {
                     if cmd.len() < 2 {
@@ -227,7 +227,7 @@ pub fn uci_loop() -> bool {
                     uperft(depth);
                 },
                 "print" => {
-                    print_board(&board);
+                    print_board(&engine.board);
                 },
                 _ => {
 
@@ -287,15 +287,14 @@ fn listen(tx: &Sender<String>, abort: Arc<AtomicBool>, ponder: Arc<AtomicBool>) 
     }
 }
 
-fn parse_apply_moves(moves: &[&str], board: &mut Board) {
-    for mov in moves {
-        board.make_move(transform_move(mov, board.generate_legal_moves()));
-    }
+fn parse_apply_moves(moves: &[&str], engine: &mut Engine) {
+    let moves = moves.concat();  // maybe I shouldn't just split and concat? Maybe.
+    engine.set_history(&moves);
 }
 
 fn print_greeting() {
-    println!("id name {}", "Vale v0.2-beta");
-    println!("id author {}", "N1ckn1ght");
+    println!("id name Vale v0.2-beta");
+    println!("id author N1ckn1ght");
     println!("uciok");
 }
 
@@ -373,7 +372,7 @@ fn print_board(board: &Board) {
                     print!("| {} ", get_char(board, legals, realbit));
                 },
                 8 => {
-                    print!("{} |\n", get_char(board, legals, realbit));
+                    println!("{} |", get_char(board, legals, realbit));
                 }
                 _ => {
                     print!("{} ", get_char(board, legals, realbit));
