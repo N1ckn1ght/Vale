@@ -182,14 +182,14 @@ impl Engine {
     }
 
     pub fn make_move(&mut self, mov: u8) {
-        let prev_mov = *self.board.moves.last().unwrap_or(&0);
+        let prev_mov = *self.board.moves.last().unwrap_or(&81);
         self.curhash = self.zobrist.hash_iter(self.curhash, mov, prev_mov, self.board.turn);
         self.board.make_move(mov);
     }
 
     pub fn try_move(&mut self, mov: u8) -> bool {
         let legals = self.board.generate_legal_moves();
-        if mov > 80 || !legals.get_bit(mov) == 0 {
+        if mov > 80 || legals.get_bit(mov) != 0 {
             return false;
         }
         self.make_move(mov);
@@ -199,13 +199,12 @@ impl Engine {
     pub fn undo_move(&mut self) {
         let mov = *self.board.moves.last().unwrap();
         self.board.undo_move();
-        let prev_mov = *self.board.moves.last().unwrap_or(&0);
-        self.curhash = self.zobrist.hash_iter(self.curhash, mov, prev_mov, !self.board.turn);
+        let prev_mov = *self.board.moves.last().unwrap_or(&81);
+        self.curhash = self.zobrist.hash_iter(self.curhash, mov, prev_mov, self.board.turn);
     }
 
     pub fn try_undo(&mut self) -> bool {
-        // should work for now
-        if self.curhash == 0 {
+        if self.board.moves.is_empty() {
             return false;
         }
         self.undo_move();
