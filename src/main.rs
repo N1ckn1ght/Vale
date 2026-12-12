@@ -10,7 +10,6 @@ fn main() {
     let mut os = vec![0u8; 262144];
     gen_local_scores(&mut xs, &mut os);
 
-    let mut board = Board::default();
     let mut engine = Engine::default();
 
     loop {
@@ -36,19 +35,19 @@ fn main() {
 
         if opponent_row != -1 {
             let mov = transform_move(opponent_row, opponent_col);
-            board.make_move(mov);
+            engine.make_move(mov);
 
-            if board.status < 3 {
+            if engine.board.status < 3 {
                 break;
             }
         }
 
-        let (mov, _) = engine.search(&mut board, 95, None, &xs, &os);
-        board.make_move(mov);
+        let (mov, _) = engine.search(95, None, &xs, &os);
+        engine.make_move(mov);
         let (r, c) = transform_move_back(mov);
         println!("{} {}", r, c);
 
-        if board.status < 3 {
+        if engine.board.status < 3 {
             break;
         }
     }
@@ -63,30 +62,41 @@ const NODES_BETWEEN_UPDATES: u64 = 2048;
 // search aux
 const PLY_LIMIT: usize = 81;
 const INF: i32 = 1_073_741_824;
-pub const LARGE: i32 = 536_870_912;
-pub const LARGM: i32 = LARGE - 512;
+pub const EVAL_MATE: i32 = 536_870_912;
+pub const EVAL_PRE_MATE: i32 = EVAL_MATE - 512;
 
 pub struct Engine {
-    /* Search trackers */
-    ts:       Instant,                       // timer start
-    tl:       u128,                          // time limit in ms
-    abort:    bool,                          // stop search signal
-    nodes:    u64,                           // nodes searched
-    ply:      usize,                         // current distance to the search root
-    
-    tpv:      [[u8; PLY_LIMIT]; PLY_LIMIT],  // triangular table of a principal variation
-    tpv_len:  [usize; PLY_LIMIT],            // current length of tpv
-    td:       i8,                            // current target depth
-    mate:     bool,                          // is mate detected
+    /* Game board */
+    pub board:    Board,                         // use engine methods whenever possible, don't touch the board
 
-    /* Interface related */
-    pub post: bool
+    /* Search trackers */
+    ts:           Instant,                       // timer start
+    tl:           u64,                           // time limit in ms
+    pub abort:    bool,                          // stop search signal
+    nodes:        u64,                           // nodes searched
+    ply:          usize,                         // current distance to the search root
+    tpv:          [[u8; PLY_LIMIT]; PLY_LIMIT],  // triangular table of the principal variation
+    tpv_len:      [usize; PLY_LIMIT],            // current length of tpv
+    td:           i8,                            // current target depth
+    mate:         bool,                          // is mate detected
+
+    /* Interface */
+    pub do_post:  bool,                          // if false, won't print anything ever
+
+    /* Zobrist */
+    zobrist:      Zobrist,                       // has hash_new, hash_iter methods
+    curhash:      u64,                           // hash_iter costs 1, so no need to store a vector for this
+    hash:         Vec<He>,                       // stores hashed positions
+    hash_mask:    u64,                           // mask to get the hash index fast
+    hash_cnt:     u64,                           // amount of hashed positions stored
+    pub hash_rt:  i8                             // HASH REWRITE THRESHOLD. the search depth above this can be rewritten by depth lower
 }
 
 impl Default for Engine {
     // generate empty and ready to play board
-    fn default() -> Self {
-        Self {
+    fn default() -> Engine {
+        Engine {
+            board: Board::default(),
             ts: Instant::now(),
             tl: 0,
             abort: false,
@@ -96,20 +106,26 @@ impl Default for Engine {
             tpv_len: [0; PLY_LIMIT],
             td: 0,
             mate: false,
-            post: true
+            do_post: true,
+            zobrist: Zobrist::default(),
+            curhash: 0,
+            hash: vec![He::default(); 1 << 22],
+            hash_mask: (1 << 22) - 1,
+            hash_cnt: 0,
+            hash_rt: 7
         }
     }
 }
 
 impl Engine {
     pub fn update(&mut self) {
-        if self.ts.elapsed().as_millis() > self.tl {
+        if self.ts.elapsed().as_millis() as u64 > self.tl {
             self.abort = true;
         }
     }
 
     // pass board clone
-    pub fn search(&mut self, board: &mut Board, time_limit_ms: u128, depth_limit: Option<usize>, XS: &[u8], OS: &[u8]) -> (u8, i32) {
+    pub fn search(&mut self, time_limit_ms: u64, depth_limit: Option<usize>, XS: &[u8], OS: &[u8]) -> (u8, i32) {
         self.ts = Instant::now();
         self.tl = time_limit_ms;
         let dl = (depth_limit.unwrap_or(PLY_LIMIT) & !1).clamp(1, PLY_LIMIT) as i8;  // must be an even number
@@ -132,10 +148,10 @@ impl Engine {
         self.td = 2;
 
         loop {
-            let temp = self.negamax(board, alpha, beta, self.td, XS, OS);
+            let temp = self.negamax(alpha, beta, self.td, XS, OS);
             if !self.abort {
                 score = temp;
-                if score > LARGM || score < -LARGM {
+                if score > EVAL_PRE_MATE || score < -EVAL_PRE_MATE {
                     if !self.mate {
                         self.mate = true;
                     } else {
@@ -144,7 +160,7 @@ impl Engine {
                 } else {
                     self.mate = false;
                 }
-                if board.turn {
+                if self.board.turn {
                     score = -score;  // maybe should be not there?
                 }
             } else {
@@ -152,7 +168,7 @@ impl Engine {
             }
 
             self.td += 2;
-            if self.td > dl || self.ts.elapsed().as_millis() > self.tl {
+            if self.td > dl || self.ts.elapsed().as_millis() as u64 > self.tl {
                 break;
             }
         }
@@ -160,7 +176,7 @@ impl Engine {
         (self.tpv[0][0], score)
     }
 
-    pub fn negamax(&mut self, board: &mut Board, mut alpha: i32, beta: i32, depth: i8, XS: &[u8], OS: &[u8]) -> i32 {
+    pub fn negamax(&mut self, mut alpha: i32, beta: i32, depth: i8, XS: &[u8], OS: &[u8]) -> i32 {
         if self.nodes & NODES_BETWEEN_UPDATES == 0 {
             self.update();
         }
@@ -168,19 +184,42 @@ impl Engine {
         self.nodes += 1;
         self.tpv_len[self.ply] = self.ply;
 
-        match board.status {
-            3 => {},
-            2 => { return 0; },
-            _ => { return -LARGE + self.ply as i32 }
+        let hash_index = (self.curhash & self.hash_mask) as usize;
+        let hash_match = self.curhash == self.hash[hash_index].hash;
+        let hash_best = if hash_match { self.hash[hash_index].mov} else { ERR_MOV };
+        if self.ply != 0 && beta < alpha + 2 && hash_match {
+            let che = self.hash[hash_index];
+            if che.depth >= depth {
+                if che.flag & HF_PRECISE != 0 {
+                    if che.score < -EVAL_PRE_MATE {
+                        return che.score + self.ply as i32;
+                    } else if che.score > EVAL_PRE_MATE {
+                        return che.score - self.ply as i32;
+                    }
+                    return che.score;
+                }
+                if che.flag & HF_LOW != 0 && che.score <= alpha {
+                    return alpha;
+                }
+                if che.flag & HF_HIGH != 0 && che.score >= beta {
+                    return beta;
+                }
+            }
         }
 
-        let mut legals = board.generate_legal_moves();
+        match self.board.status {
+            3 => {},
+            2 => { return 0; },
+            _ => { return -EVAL_MATE + self.ply as i32 }
+        }
+
+        let mut legals = self.board.generate_legal_moves();
 
         if depth == 0 || self.ply > PLY_LIMIT {
-            if board.turn {
-                return -eval(board, XS, OS);
+            if self.board.turn {
+                return -eval(&self.board, XS, OS);
             }
-            return eval(board, XS, OS);
+            return eval(&self.board, XS, OS);
         }
 
         // pre-sort on eval when it makes sense, so if depth > 1
@@ -191,23 +230,32 @@ impl Engine {
             let mut presort: Vec<(u8, i32)> = Vec::with_capacity(total_moves as usize);
             while legals != 0 {
                 let bit = legals.pop_bit();
-                board.make_move(bit);
-                let mut bscore = eval(board, XS, OS);
-                board.undo_move();
-                
-                if bit == self.tpv[0][self.ply] {
-                    // principal variation goes first
-                    bscore += LARGE;
+                // used lightweight board method here to avoid unreasonable hashing
+                let mut bscore = 0;
+                if depth > 2 {
+                    self.board.make_move(bit);
+                    bscore = eval(&self.board, XS, OS);
+                    self.board.undo_move();
+                } else {
+                    let next_board = MOD_LOOKUP[bit as usize];
+                    if (self.board.global[0] | self.board.global[1] | self.board.global[2]).get_bit(next_board) != 0 {
+                        bscore -= 1;
+                    }
+                }
+
+                if bit == self.tpv[0][self.ply] || bit == hash_best {
+                    // principal / killer variation goes first
+                    bscore += EVAL_MATE;
                     deep_moves += 1;
                 } else if DIV_LOOKUP[bit as usize] == MOD_LOOKUP[bit as usize] {
                     // "anchor" move should be looked into as well (the bit is not guaranteed to be empty)
-                    bscore += LARGE >> 2;
+                    bscore += EVAL_MATE >> 2;
                     deep_moves += 1;
-                } else if !board.moves.is_empty() {  // && DIV_LOOKUP[*board.moves.last().unwrap() as usize] == MOD_LOOKUP[bit as usize] {
-                    let gbit = DIV_LOOKUP[*board.moves.last().unwrap() as usize];
-                    if gbit == MOD_LOOKUP[bit as usize] && board.global[0].get_bit(gbit) == 0 && board.global[1].get_bit(gbit) == 0 && board.global[2].get_bit(gbit) == 0 {
+                } else if !self.board.moves.is_empty() {  // && DIV_LOOKUP[*board.moves.last().unwrap() as usize] == MOD_LOOKUP[bit as usize] {
+                    let gbit = DIV_LOOKUP[*self.board.moves.last().unwrap() as usize];
+                    if gbit == MOD_LOOKUP[bit as usize] && self.board.global[0].get_bit(gbit) == 0 && self.board.global[1].get_bit(gbit) == 0 && self.board.global[2].get_bit(gbit) == 0 {
                         // move that sends opponent into Zugswang should be looked into as well (the bit is not guaranteed to be emtpy)
-                        bscore += LARGE >> 1;
+                        bscore += EVAL_MATE >> 1;
                         deep_moves += 1;
                         zugs += 1;
                     }
@@ -220,34 +268,45 @@ impl Engine {
                 deep_moves -= 1;
             }
 
+            let mut hf_cur = HF_LOW;
+            let mut best = ERR_MOV;
             for (i, (mov, _)) in presort.iter().enumerate() {
                 self.ply += 1;
-                board.make_move(*mov);
+                self.make_move(*mov);
 
                 let mut score = if depth < 3 || i < deep_moves {
                     alpha + 1  // force recheck as if LMR failed
                 } else if i < deep_moves {
-                    -self.negamax(board, -beta, -alpha, depth - 2, XS, OS)
+                    -self.negamax(-beta, -alpha, depth - 2, XS, OS)
                 } else {
-                    -self.negamax(board, -beta, -alpha, depth - 2 - ((depth > 3) && (i > 4)) as i8 - ((depth > 4) && (i > 9)) as i8, XS, OS)
+                    -self.negamax(
+                        -beta,
+                        -alpha,
+                        depth - 2
+                            - (depth > 3) as i8
+                            - ((depth > 4) && (i > 4)) as i8,
+                        XS, OS
+                    )
                 };
 
                 if score > alpha {
-                    score = -self.negamax(board, -alpha - 1, -alpha, depth - 1, XS, OS);
+                    score = -self.negamax(-alpha - 1, -alpha, depth - 1, XS, OS);
                     if score > alpha && score < beta {
-                        score = -self.negamax(board, -beta, -alpha, depth - 1, XS, OS);
+                        score = -self.negamax(-beta, -alpha, depth - 1, XS, OS);
                     }
                 }
 
-                board.undo_move();
+                self.undo_move();
                 self.ply -= 1;
 
                 if self.abort {
-                    return 0;  // time limit exceed
+                    return 0;  // time limit exceeded
                 }
 
                 if score > alpha {
                     alpha = score;
+                    hf_cur = HF_PRECISE;
+                    best = *mov;
 
                     self.tpv[self.ply][self.ply] = *mov;
                     let mut next = self.ply + 1;
@@ -258,24 +317,32 @@ impl Engine {
                     self.tpv_len[self.ply] = self.tpv_len[self.ply + 1];
 
                     if alpha >= beta {
+                        // hash write (1/2)
+                        if hash_match || depth > min(self.hash[hash_index].depth, self.hash_rt) {
+                            self.hash_write(hash_index, score, depth, HF_HIGH, best);
+                        }
                         return beta;  // fail high, opponent will not choose the branch led to this move
                     }
                 }
+            }
+            // hash write (2/2)
+            if hash_match || depth > min(self.hash[hash_index].depth, self.hash_rt) {
+                self.hash_write(hash_index, alpha, depth, hf_cur, best);
             }
         } else {
             while legals != 0 {
                 let bit = legals.pop_bit();
 
                 self.ply += 1;
-                board.make_move(bit);
+                self.make_move(bit);
 
-                let score = -self.negamax(board, -beta, -alpha, depth - 1, XS, OS);
+                let score = -self.negamax(-beta, -alpha, depth - 1, XS, OS);
 
-                board.undo_move();
+                self.undo_move();
                 self.ply -= 1;
 
                 if self.abort {
-                    return 0;  // time limit exceed
+                    return 0;  // time limit exceeded
                 }
 
                 if score > alpha {
@@ -298,6 +365,140 @@ impl Engine {
 
         alpha  // fail low, we won't choose the branch led to this move
     }
+
+    fn hash_write(&mut self, index: usize, mut score: i32, depth: i8, flag: u8, mov: u8) {
+        if self.hash[index].depth == 0 {
+            self.hash_cnt += 1;  // we're adding a new pos, it goes to hashfull
+        }
+        if score < -EVAL_PRE_MATE {
+            score -= self.ply as i32;
+        } else if score > EVAL_PRE_MATE {
+            score += self.ply as i32;
+        }
+        self.hash[index] = He::new(self.curhash, score, depth, flag, mov);
+    }
+
+    pub fn make_move(&mut self, mov: u8) {
+        let prev_mov = *self.board.moves.last().unwrap_or(&81);
+        self.curhash = self.zobrist.hash_iter(self.curhash, mov, prev_mov, self.board.turn);
+        self.board.make_move(mov);
+    }
+
+    pub fn undo_move(&mut self) {
+        let mov = *self.board.moves.last().unwrap();
+        self.board.undo_move();
+        let prev_mov = *self.board.moves.last().unwrap_or(&81);
+        self.curhash = self.zobrist.hash_iter(self.curhash, mov, prev_mov, self.board.turn);
+    }
+}
+
+pub struct EngineOutput {
+    // as is
+    pub mov: u8,             // original move format
+    // modified
+    pub bestmove: String,    // a1-h9
+    pub ponder: String,      // returns next expected move in a1-h9 format
+    pub score_type: String,  // score <-> (moves until) mate
+    pub score_value: i32
+}
+
+const HF_PRECISE: u8 = 0b001;
+const HF_LOW: u8 = 0b010;
+const HF_HIGH: u8 = 0b100;
+
+#[repr(align(16))]  // 128-bit align
+#[derive(Copy, Clone, Default)]
+pub struct He {
+    pub hash: u64,   // it's possible to split hash in upper/lower u32 bits part if needed 96-bit align
+    pub score: i32,
+    pub depth: i8,
+    pub flag: u8,
+    pub mov: u8,     // best move in the position... heuristically
+}
+
+impl He {
+    pub fn new(hash: u64, score: i32, depth: i8, flag: u8, mov: u8) -> Self {
+        He {
+            hash,
+            score,
+            depth,
+            flag,
+            mov
+        }
+    }
+
+    pub fn calc_hash_bits(megabytes: u32) -> u8 {
+        let eh = 128;
+        let rsz = ((megabytes as u64) * 8 * 1024 * 1024).div_ceil(eh);
+        (63 - rsz.leading_zeros()) as u8
+    }
+}
+
+pub struct Zobrist {
+    pub hash_boards:  [[u64; 81]; 2],
+    pub forced:  [u64; 10]
+}
+
+impl Default for Zobrist {
+    fn default() -> Zobrist {
+        let mut seed = 10123456789012403;
+
+        let mut hash_boards = [[0; 81]; 2];
+        for hash_board in hash_boards.iter_mut() {
+            for hash in hash_board.iter_mut() {
+                *hash = splitmix_next(&mut seed);
+                for _i in 0..17 {  // mental illness
+                    let _z = splitmix_next(&mut seed);
+                }
+            }
+        }
+
+        let mut forced = [0; 10];
+        for hash in forced.iter_mut().take(9) {
+            *hash = splitmix_next(&mut seed);
+            for _i in 0..17 {
+                let _z = splitmix_next(&mut seed);
+            }
+        }
+
+        Self {
+            hash_boards,
+            forced
+        }
+    }
+}
+
+impl Zobrist {
+    pub fn hash_new(&self, board: &Board) -> u64 {
+        let mut hash = 0;
+        let mut x = board.locals[0];
+        let mut o = board.locals[1];
+        while x != 0 {
+            let csq = x.pop_bit();
+            hash ^= self.hash_boards[0][csq as usize];
+        }
+        while o != 0 {
+            let csq = o.pop_bit();
+            hash ^= self.hash_boards[1][csq as usize];
+        }
+        if board.moves.is_empty() {
+            return hash; 
+        }
+        hash ^ self.forced[MOD_LOOKUP[*board.moves.last().unwrap() as usize] as usize]
+    }
+
+    #[inline]
+    pub fn hash_iter(&self, prev_hash: u64, cur_mov: u8, prev_mov: u8, side: bool) -> u64 {
+        prev_hash ^ self.hash_boards[side as usize][cur_mov as usize] ^ self.forced[MOD_LOOKUP[cur_mov as usize] as usize] ^ self.forced[MOD_LOOKUP[prev_mov as usize] as usize]
+    }
+}
+
+fn splitmix_next(x: &mut u64) -> u64 {
+    *x = x.wrapping_add(0x9e3779b97f4a7c15);
+	let mut z = *x;
+	z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+	z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+	z ^ (z >> 31)
 }
 
 // Before calling this function, search MUST determine if the game already ended!
@@ -590,7 +791,7 @@ pub fn grb(rank: u8, file: u8) -> u8 {
 /* Lookups */
 
 pub const DIV_LOOKUP: [u8; 81] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 5, 5, 5, 5, 5, 6, 6, 6, 6, 6, 6, 6, 6, 6, 7, 7, 7, 7, 7, 7, 7, 7, 7, 8, 8, 8, 8, 8, 8, 8, 8, 8];
-pub const MOD_LOOKUP: [u8; 81] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 3, 4, 5, 6, 7, 8];
+pub const MOD_LOOKUP: [u8; 82] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
 pub const SUB_LOOKUP: [u128; 9] = [0b000000000000000000000000000000000000000000000000000000000000000000000000111111111, 0b000000000000000000000000000000000000000000000000000000000000000111111111000000000, 0b000000000000000000000000000000000000000000000000000000111111111000000000000000000, 0b000000000000000000000000000000000000000000000111111111000000000000000000000000000, 0b000000000000000000000000000000000000111111111000000000000000000000000000000000000, 0b000000000000000000000000000111111111000000000000000000000000000000000000000000000, 0b000000000000000000111111111000000000000000000000000000000000000000000000000000000, 0b000000000111111111000000000000000000000000000000000000000000000000000000000000000, 0b111111111000000000000000000000000000000000000000000000000000000000000000000000000];
 pub const WIN_LOOKUP: [u16; 8] = [0b000000111, 0b000111000, 0b001001001, 0b001010100, 0b010010010, 0b100010001, 0b100100100, 0b111000000];
 pub const WIN_LOOKUP_INDEXED: [u16; 24] = [0b000000111, 0b001001001, 0b100010001, 0b000000111, 0b010010010, 0b000000111, 0b001010100, 0b100100100, 0b000111000, 0b001001001, 0b000111000, 0b001010100, 0b010010010, 0b100010001, 0b000111000, 0b100100100, 0b001001001, 0b001010100, 0b111000000, 0b010010010, 0b111000000, 0b100010001, 0b100100100, 0b111000000];
