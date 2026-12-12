@@ -1,5 +1,3 @@
-use rand::RngExt;
-
 use crate::{bitboard::PopBit, board::Board, lookups::MOD_LOOKUP};
 
 
@@ -24,12 +22,15 @@ pub struct Zobrist {
 
 impl Default for Zobrist {
     fn default() -> Zobrist {
-        let mut rng = rand::rng();
+        let mut seed = 10123456789012403;
 
         let mut hash_boards = [[0; 81]; 2];
         for hash_board in hash_boards.iter_mut() {
             for hash in hash_board.iter_mut() {
-                *hash = rng.random::<u64>();
+                *hash = splitmix_next(&mut seed);
+                for _i in 0..17 {  // mental illness
+                    let _z = splitmix_next(&mut seed);
+                }
             }
         }
 
@@ -40,7 +41,10 @@ impl Default for Zobrist {
 
         let mut forced = [0; 10];
         for hash in forced.iter_mut().take(9) {
-            *hash = rng.random::<u64>();
+            *hash = splitmix_next(&mut seed);
+            for _i in 0..17 {
+                let _z = splitmix_next(&mut seed);
+            }
         }
 
         Self {
@@ -73,4 +77,12 @@ impl Zobrist {
     pub fn hash_iter(&self, prev_hash: u64, cur_mov: u8, prev_mov: u8, side: bool) -> u64 {
         prev_hash ^ self.hash_boards[side as usize][cur_mov as usize] ^ self.forced[MOD_LOOKUP[cur_mov as usize] as usize] ^ self.forced[MOD_LOOKUP[prev_mov as usize] as usize]
     }
+}
+
+fn splitmix_next(x: &mut u64) -> u64 {
+    *x = x.wrapping_add(0x9e3779b97f4a7c15);
+	let mut z = *x;
+	z = (z ^ (z >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
+	z = (z ^ (z >> 27)).wrapping_mul(0x94d049bb133111eb);
+	z ^ (z >> 31)
 }
