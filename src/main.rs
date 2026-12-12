@@ -11,6 +11,7 @@ fn main() {
     gen_local_scores(&mut xs, &mut os);
 
     let mut engine = Engine::default();
+    let mut fmove = true;
 
     loop {
         /* input */
@@ -24,16 +25,17 @@ fn main() {
         let mut input_line = String::new();
         io::stdin().read_line(&mut input_line).unwrap();
         let valid_action_count = parse_input!(input_line, i32);
-        for i in 0..valid_action_count as usize {
+        for _i in 0..valid_action_count as usize {
             let mut input_line = String::new();
             io::stdin().read_line(&mut input_line).unwrap();
             let inputs = input_line.split(" ").collect::<Vec<_>>();
-            let row = parse_input!(inputs[0], i32);
-            let col = parse_input!(inputs[1], i32);
+            let _row = parse_input!(inputs[0], i32);
+            let _col = parse_input!(inputs[1], i32);
         }
         /* end of useless part */
 
         if opponent_row != -1 {
+            fmove = false;
             let mov = transform_move(opponent_row, opponent_col);
             engine.make_move(mov);
 
@@ -42,7 +44,7 @@ fn main() {
             }
         }
 
-        let (mov, _) = engine.search(95, None, &xs, &os);
+        let (mov, _) = engine.search(if fmove { 989 } else { 96 }, None, &xs, &os);
         engine.make_move(mov);
         let (r, c) = transform_move_back(mov);
         println!("{} {}", r, c);
@@ -135,7 +137,7 @@ impl Engine {
 
         for line in self.tpv.iter_mut() {
             for node in line.iter_mut() {
-                *node = 0;
+                *node = ERR_MOV;
             }
         }
         for len in self.tpv_len.iter_mut() {
@@ -143,28 +145,29 @@ impl Engine {
         }
 
         let alpha = -INF;
-        let beta  =  INF;
-        let mut score =  0;
+        let beta = INF;
         self.td = 2;
 
+        let mut score = 0;
         loop {
-            let temp = self.negamax(alpha, beta, self.td, XS, OS);
-            if !self.abort {
-                score = temp;
-                if score > EVAL_PRE_MATE || score < -EVAL_PRE_MATE {
-                    if !self.mate {
-                        self.mate = true;
-                    } else {
-                        self.abort = true;
-                    }
-                } else {
-                    self.mate = false;
-                }
-                if self.board.turn {
-                    score = -score;  // maybe should be not there?
-                }
-            } else {
+            let temp = self.negamax(alpha, beta,self.td, XS, OS);
+            if self.abort {
+                // Abort signal reached.
                 break;
+            } else {
+                score = temp;
+            }
+
+            if !(-EVAL_PRE_MATE..=EVAL_MATE).contains(&score) {
+                if self.mate {
+                    break;
+                }
+                // Mate detected.
+                self.mate = true;
+                if self.td == 1{
+                    break;
+                }
+                continue;
             }
 
             self.td += 2;
@@ -284,7 +287,10 @@ impl Engine {
                         -alpha,
                         depth - 2
                             - (depth > 3) as i8
-                            - ((depth > 4) && (i > 4)) as i8,
+                            - ((depth > 4) && (i > 4)) as i8
+                            - ((depth > 5) && (i > 6)) as i8
+                            - ((depth > 6) && (i > 7)) as i8
+                            - ((depth > 7) && (i > 8)) as i8,
                         XS, OS
                     )
                 };
@@ -708,6 +714,14 @@ impl Board {
 
             if !global_win_occured && self.global[0] | self.global[1] | self.global[2] == SF {
                 self.status = 2;
+                /* specific Codingame rule I heavily DESPISE */
+                let xc = self.global[0].count_ones();
+                let oc = self.global[1].count_ones();
+                if xc > oc {
+                    self.status = 0;
+                } else if xc < oc {
+                    self.status = 1;
+                }
             }
         } else {
             let op_turn = !self.turn as usize;
@@ -716,6 +730,14 @@ impl Board {
                 self.global[2].set_bit(gbit);
                 if self.global[0] | self.global[1] | self.global[2] == SF {
                     self.status = 2;
+                    /* specific Codingame rule I heavily DESPISE */
+                    let xc = self.global[0].count_ones();
+                    let oc = self.global[1].count_ones();
+                    if xc > oc {
+                        self.status = 0;
+                    } else if xc < oc {
+                        self.status = 1;
+                    }
                 }
             }
         }
