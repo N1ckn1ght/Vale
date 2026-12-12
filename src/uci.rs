@@ -338,7 +338,7 @@ pub fn uperft(x: u8) {
     println!("speed = {}.{}mps", mvc / time / 1000, mvc / time % 1000);
 }
 
-fn get_char(board: &Board, legals: u128, bit: u8) -> char {
+pub fn get_char(board: &Board, legals: u128, bit: u8) -> char {
     if board.global[0].get_bit(DIV_LOOKUP[bit as usize]) != 0 {
         return 'X';
     }
@@ -360,7 +360,7 @@ fn get_char(board: &Board, legals: u128, bit: u8) -> char {
     ' '
 }
 
-fn print_board(board: &Board) {
+pub fn print_board(board: &Board) {
     let legals = board.generate_legal_moves();
     for rank in (0..9).rev() {
         match rank {

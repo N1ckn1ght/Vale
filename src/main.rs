@@ -22,20 +22,26 @@ fn main() {
             Ok(_goes_into_input_above) => {
                 let line = input.to_lowercase();
                 match line.trim() {
-                    "quit" => {
+                    "quit" | "exit" | "close" => {
                         quit = true;
                     },
                     "uci" => {
                         quit = uci_loop();
                     },
-                    "human" => {
+                    "user" => {
                         quit = user_loop();
                     },
                     "etourn" => {
                         quit = etourn_loop();
-                    }
+                    },
+                    "help" => {
+                        println!("uci    - use Universal Chess Interface");
+                        println!("user   - use console interface from Vale v0.1.1-beta (untested)");
+                        println!("etourn - use temporary framework for testing different HCE weights");
+                        println!("quit   - close the program");
+                    },
                     _ => {
-                        println!("Error (usage: uci | human | etourn | quit)");
+                        println!("Error (usage: help | uci | user | etourn | quit)");
                     }
                 };
             }
