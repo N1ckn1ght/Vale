@@ -1,6 +1,6 @@
 use rand::RngExt;
 
-use crate::{bitboard::PopBit, board::Board, lookups::DIV_LOOKUP};
+use crate::{bitboard::PopBit, board::Board, lookups::MOD_LOOKUP};
 
 
 pub struct Zobrist {
@@ -66,11 +66,11 @@ impl Zobrist {
         if board.moves.is_empty() {
             return hash; 
         }
-        hash ^ self.forced[DIV_LOOKUP[*board.moves.last().unwrap() as usize] as usize]
+        hash ^ self.forced[MOD_LOOKUP[*board.moves.last().unwrap() as usize] as usize]
     }
 
     #[inline]
     pub fn hash_iter(&self, prev_hash: u64, cur_mov: u8, prev_mov: u8, side: bool) -> u64 {
-        prev_hash ^ self.hash_boards[side as usize][cur_mov as usize] ^ self.forced[DIV_LOOKUP[cur_mov as usize] as usize] ^ self.forced[DIV_LOOKUP[prev_mov as usize] as usize]
+        prev_hash ^ self.hash_boards[side as usize][cur_mov as usize] ^ self.forced[MOD_LOOKUP[cur_mov as usize] as usize] ^ self.forced[MOD_LOOKUP[prev_mov as usize] as usize]
     }
 }

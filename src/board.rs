@@ -304,7 +304,7 @@ impl Board {
     #[allow(dead_code)]  // maybe you don't need an engine
     pub fn try_move(&mut self, mov: u8) -> bool {
         let legals = self.generate_legal_moves();
-        if mov > 80 || legals.get_bit(mov) != 0 {
+        if mov > 80 || legals.get_bit(mov) == 0 {
             return false;
         }
         self.make_move(mov);
