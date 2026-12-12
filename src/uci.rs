@@ -298,10 +298,10 @@ fn parse_apply_moves(moves: &[&str], engine: &mut Engine) {
 }
 
 fn print_greeting() {
-    println!("id name Vale v0.2-beta");
+    println!("id name Vale v0.2.1");
     println!("id author N1ckn1ght");
-    println!("option name Hash type spin default 32 min 1 max 16384");
-    println!("option name HashRewriteThresh type spin default 12 min 1 max 82");
+    println!("option name Hash type spin default 64 min 1 max 16384");
+    println!("option name HashRewriteThresh type spin default 8 min 1 max 82");
     println!("uciok");
 }
 

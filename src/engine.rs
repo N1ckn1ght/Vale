@@ -76,9 +76,9 @@ impl Default for Engine {
             do_post: true,
             zobrist: Zobrist::default(),
             curhash: 0,
-            hash_bits: 21,
-            hash: vec![He::default(); 1 << 21],
-            hash_mask: (1 << 21) - 1,
+            hash_bits: 22,
+            hash: vec![He::default(); 1 << 22],
+            hash_mask: (1 << 22) - 1,
             hash_cnt: 0,
             hash_rt: 7
         }
