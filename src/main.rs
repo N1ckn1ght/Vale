@@ -1,6 +1,7 @@
 mod bitboard;
 mod lookups;
 mod board;
+mod zobrist;
 mod eval;
 mod engine;
 mod clock;
