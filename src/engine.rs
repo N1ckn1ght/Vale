@@ -53,7 +53,7 @@ pub struct Engine {
     hash:         Vec<He>,                       // stores hashed positions
     hash_mask:    u64,                           // mask to get the hash index fast
     hash_cnt:     u64,                           // amount of hashed positions stored
-    hash_rt:      i8                             // HASH REWRITE THRESHOLD. the search depth above this can be rewritten by depth lower
+    pub hash_rt:  i8                             // HASH REWRITE THRESHOLD. the search depth above this can be rewritten by depth lower
 }
 
 impl Default for Engine {
@@ -80,7 +80,7 @@ impl Default for Engine {
             hash: vec![He::default(); 1 << 21],
             hash_mask: (1 << 21) - 1,
             hash_cnt: 0,
-            hash_rt: 11
+            hash_rt: 7
         }
     }
 }
@@ -105,7 +105,7 @@ impl Engine {
         self.nl = node_limit;
         self.abort.store(false, Ordering::Relaxed);
         self.nodes = 1;
-        for line in self.tpv.iter_mut() { for node in line.iter_mut() { *node = 0 } };
+        for line in self.tpv.iter_mut() { for node in line.iter_mut() { *node = ERR_MOV } };
         for len in self.tpv_len.iter_mut() { *len = 0 };
 
         let alpha = -EVAL_INF;
@@ -217,12 +217,6 @@ impl Engine {
         self.hash_cnt = 0;
     }
 
-    pub fn set_hash_threshold(&mut self, depth_t: i8, depth_rt: i8) {
-        if depth_rt >= 0 {
-            self.hash_rt = depth_rt;
-        }
-    }
-
     /* Private engine functions */
 
     fn update(&mut self) {
@@ -249,8 +243,9 @@ impl Engine {
         self.tpv_len[self.ply] = self.ply;
 
         let hash_index = (self.curhash & self.hash_mask) as usize;
-        let mut hash_best = ERR_MOV;
-        if self.ply != 0 && beta < alpha + 2 && self.curhash == self.hash[hash_index].hash {
+        let hash_match = self.curhash == self.hash[hash_index].hash;
+        let hash_best = if hash_match { self.hash[hash_index].mov} else { ERR_MOV };
+        if self.ply != 0 && beta < alpha + 2 && hash_match {
             let che = self.hash[hash_index];
             if che.depth >= depth {
                 if che.flag & HF_PRECISE != 0 {
@@ -268,7 +263,6 @@ impl Engine {
                     return beta;
                 }
             }
-            hash_best = che.mov;
         }
 
         match self.board.status {
@@ -295,12 +289,20 @@ impl Engine {
             while legals != 0 {
                 let bit = legals.pop_bit();
                 // used lightweight board method here to avoid unreasonable hashing
-                self.board.make_move(bit);
-                let mut bscore = eval.eval(&self.board);
-                self.board.undo_move();
+                let mut bscore = 0;
+                if depth > 2 {
+                    self.board.make_move(bit);
+                    bscore = eval.eval(&self.board);
+                    self.board.undo_move();
+                } else {
+                    let next_board = MOD_LOOKUP[bit as usize];
+                    if (self.board.global[0] | self.board.global[1] | self.board.global[2]).get_bit(next_board) != 0 {
+                        bscore -= 1;
+                    }
+                }
 
                 if bit == self.tpv[0][self.ply] || bit == hash_best {
-                    // principal variation goes first
+                    // principal / killer variation goes first
                     bscore += EVAL_MATE;
                     deep_moves += 1;
                 } else if DIV_LOOKUP[bit as usize] == MOD_LOOKUP[bit as usize] {
@@ -373,29 +375,17 @@ impl Engine {
                     self.tpv_len[self.ply] = self.tpv_len[self.ply + 1];
 
                     if alpha >= beta {
-                        // hash usage (1/2)
-                        if self.curhash == self.hash[hash_index].hash || depth > min(self.hash[hash_index].depth, self.hash_rt) {
-                            // basically,
-                            // if we hit the same hash,
-                            // or if our index (truncated) hash actually has a different hash stored OR no hash at all,
-                            // but out depth is greater than it and at least 5
-                            if self.hash[hash_index].depth == 0 {
-                                self.hash_cnt += 1;  // we're adding a new pos, it goes to hashfull
-                            }
-                            self.hash[hash_index] = He::new(self.curhash, score, depth, HF_HIGH, best);  // fail high
+                        // hash write (1/2)
+                        if hash_match || depth > min(self.hash[hash_index].depth, self.hash_rt) {
+                            self.hash_write(hash_index, score, depth, HF_HIGH, best);
                         }
-
                         return beta;  // fail high, opponent will not choose the branch led to this move
                     }
                 }
             }
-
-            // hash usage (1/2)
-            if self.curhash == self.hash[hash_index].hash || depth > min(self.hash[hash_index].depth, self.hash_rt) {
-                if self.hash[hash_index].depth == 0 {
-                    self.hash_cnt += 1;  // we're adding a new pos, it goes to hashfull
-                }
-                self.hash[hash_index] = He::new(self.curhash, alpha, depth, hf_cur, best);  // fail high
+            // hash write (2/2)
+            if hash_match || depth > min(self.hash[hash_index].depth, self.hash_rt) {
+                self.hash_write(hash_index, alpha, depth, hf_cur, best);
             }
         } else {
             while legals != 0 {
@@ -432,6 +422,18 @@ impl Engine {
         }
 
         alpha  // fail low, we won't choose the branch led to this move
+    }
+
+    fn hash_write(&mut self, index: usize, mut score: i32, depth: i8, flag: u8, mov: u8) {
+        if self.hash[index].depth == 0 {
+            self.hash_cnt += 1;  // we're adding a new pos, it goes to hashfull
+        }
+        if score < -EVAL_PRE_MATE {
+            score -= self.ply as i32;
+        } else if score > EVAL_PRE_MATE {
+            score += self.ply as i32;
+        }
+        self.hash[index] = He::new(self.curhash, score, depth, flag, mov);
     }
 
     fn post(&self, score: i32) {

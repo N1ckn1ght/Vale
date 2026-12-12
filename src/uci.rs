@@ -37,13 +37,9 @@ pub fn uci_loop() -> bool {
                             let mb = cmd[4].parse::<u32>().unwrap().clamp(1, 16384);
                             engine.set_hash_size(mb);
                         },
-                        "hashthresh" => {
-                            let depth = cmd[4].parse::<i8>().unwrap().clamp(1, 82) - 1;
-                            engine.set_hash_threshold(depth, -1);
-                        },
                         "hashrewritethresh" => {
                             let depth = cmd[4].parse::<i8>().unwrap().clamp(1, 82) - 1;
-                            engine.set_hash_threshold(-1, depth);
+                            engine.hash_rt = depth;
                         }
                         _ => {
                             println!("Error (no such option): {}", cmd[2]);
@@ -305,7 +301,6 @@ fn print_greeting() {
     println!("id name Vale v0.2-beta");
     println!("id author N1ckn1ght");
     println!("option name Hash type spin default 32 min 1 max 16384");
-    println!("option name HashThresh type spin default 6 min 1 max 82");
     println!("option name HashRewriteThresh type spin default 12 min 1 max 82");
     println!("uciok");
 }
