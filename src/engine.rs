@@ -13,7 +13,8 @@ pub const EVAL_INF: i32 = 1_073_741_824;
 pub const EVAL_MATE: i32 = 536_870_912;
 pub const EVAL_PRE_MATE: i32 = EVAL_MATE - 512;
 
-pub const HASH_THRESH: i8 = 4;  // the search depth has to be above it to try and store hash
+pub const HASH_THRESH: i8 = 5;           // the search depth has to be above it to try and store hash
+pub const HASH_REWRITE_THRESH: i8 = 11;  // the search depth above this can be rewritten by depth lower
 
 
 pub trait Eval {
@@ -148,9 +149,7 @@ impl Engine {
             thread::sleep(Duration::from_millis(1));
         }
 
-        self.post(score);
         let (st, sv) = Self::transform_score(score);
-        println!("hits: {}", self.hits);
         EngineOutput {
             mov: self.tpv[0][0],
             bestmove: transform_move_back(self.tpv[0][0]),
@@ -294,10 +293,11 @@ impl Engine {
             let mut presort: Vec<(u8, i32)> = Vec::with_capacity(total_moves as usize);
             while legals != 0 {
                 let bit = legals.pop_bit();
-                self.make_move(bit);
+                // used lightweight board method here to avoid unreasonable hashing
+                self.board.make_move(bit);
                 let mut bscore = eval.eval(&self.board);
-                self.undo_move();
-                
+                self.board.undo_move();
+
                 if bit == self.tpv[0][self.ply] {
                     // principal variation goes first
                     bscore += EVAL_MATE;
@@ -371,7 +371,7 @@ impl Engine {
 
                     if alpha >= beta {
                         // hash usage (1/2)
-                        if self.curhash == self.hash[hash_index].hash || depth > min(self.hash[hash_index].depth, HASH_THRESH) {
+                        if depth > HASH_THRESH && (self.curhash == self.hash[hash_index].hash || depth > min(self.hash[hash_index].depth, HASH_REWRITE_THRESH)) {
                             // basically,
                             // if we hit the same hash,
                             // or if our index (truncated) hash actually has a different hash stored OR no hash at all,
@@ -388,7 +388,7 @@ impl Engine {
             }
 
             // hash usage (1/2)
-            if self.curhash == self.hash[hash_index].hash || depth > min(self.hash[hash_index].depth, HASH_THRESH) {
+            if depth > HASH_THRESH && (self.curhash == self.hash[hash_index].hash || depth > min(self.hash[hash_index].depth, HASH_REWRITE_THRESH)) {
                 if self.hash[hash_index].depth == 0 {
                     self.hash_cnt += 1;  // we're adding a new pos, it goes to hashfull
                 }

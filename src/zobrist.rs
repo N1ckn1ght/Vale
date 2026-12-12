@@ -1,6 +1,6 @@
 use rand::RngExt;
 
-use crate::{bitboard::PopBit, board::Board};
+use crate::{bitboard::PopBit, board::Board, lookups::DIV_LOOKUP};
 
 
 pub struct Zobrist {
@@ -8,15 +8,18 @@ pub struct Zobrist {
     // Doesn't see the local boards result, which means the same local wins, achieved differently, WILL provide different hashes!
     pub hash_boards:  [[u64; 81]; 2],
 
-    // Not like in chess, we DON'T need to hash board_turn... it's implied by the game urles.
+    // Not like in chess, we DON'T need to hash board_turn... it's implied by the game rules.
     // pub hash_turn:      bool,
+    // Return this if you prever the idea of hashing while accounting for the local wins.
 
-    // case: imagine two SAME boards, but last made move was in different cells, so now we are able to move in different squares...
-    // it's a possible game situation.
-    // so, while it's more recommended to hash upon the legal moves avaliable,
-    // this operation would be TOO COSTLY! we'll go with the last move separate hash
+    // case: imagine two SAME global boards, but last made move was in different cells, so now we are able to move in local boards...
+    // so, while it's more recommended to hash upon the legal moves avaliable, this operation would be TOO COSTLY! we'll go with the last move separate hash
     // 82 always 0 reserved for when no moves were made yet
-    pub hash_last_move:  [u64; 82]
+    // pub hash_last_move:  [u64; 82]
+    // Alternative idea would be hash the local board you have to make a move in, it's slightly better but you have to DIV and/or IF
+    pub forced:  [u64; 10]
+
+    // So, CURRENT implementation: "quick" local boards + alternative "forced" hashing BUT without detecting any-move
 }
 
 impl Default for Zobrist {
@@ -30,14 +33,19 @@ impl Default for Zobrist {
             }
         }
 
-        let mut hash_last_move = [0; 82];
-        for hash in hash_last_move.iter_mut().take(81) {
+        // let mut hash_last_move = [0; 82];
+        // for hash in hash_last_move.iter_mut().take(81) {
+        //     *hash = rng.random::<u64>();
+        // }
+
+        let mut forced = [0; 10];
+        for hash in forced.iter_mut().take(9) {
             *hash = rng.random::<u64>();
         }
 
         Self {
             hash_boards,
-            hash_last_move
+            forced
         }
     }
 }
@@ -58,10 +66,11 @@ impl Zobrist {
         if board.moves.is_empty() {
             return hash; 
         }
-        hash ^ self.hash_last_move[*board.moves.last().unwrap() as usize]
+        hash ^ self.forced[DIV_LOOKUP[*board.moves.last().unwrap() as usize] as usize]
     }
 
+    #[inline]
     pub fn hash_iter(&self, prev_hash: u64, cur_mov: u8, prev_mov: u8, side: bool) -> u64 {
-        prev_hash ^ self.hash_boards[side as usize][cur_mov as usize] ^ self.hash_last_move[cur_mov as usize] ^ self.hash_last_move[prev_mov as usize]
+        prev_hash ^ self.hash_boards[side as usize][cur_mov as usize] ^ self.forced[DIV_LOOKUP[cur_mov as usize] as usize] ^ self.forced[DIV_LOOKUP[prev_mov as usize] as usize]
     }
 }

@@ -1,6 +1,6 @@
 /* General lookups */
 
-pub const DIV_LOOKUP: [u8; 81] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 
+pub const DIV_LOOKUP: [u8; 82] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 
                                   1, 1, 1, 1, 1, 1, 1, 1, 1,
                                   2, 2, 2, 2, 2, 2, 2, 2, 2,
                                   3, 3, 3, 3, 3, 3, 3, 3, 3,
@@ -8,7 +8,8 @@ pub const DIV_LOOKUP: [u8; 81] = [0, 0, 0, 0, 0, 0, 0, 0, 0,
                                   5, 5, 5, 5, 5, 5, 5, 5, 5,
                                   6, 6, 6, 6, 6, 6, 6, 6, 6,
                                   7, 7, 7, 7, 7, 7, 7, 7, 7,
-                                  8, 8, 8, 8, 8, 8, 8, 8, 8];
+                                  8, 8, 8, 8, 8, 8, 8, 8, 8,
+                                  9];  // this last 9 for MOV_ERR to be turned into 9's index to be turned into 0-hash for Zobrist, sure it won't lead to bugs (clueless.jpg)
 
 pub const MOD_LOOKUP: [u8; 81] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 
                                   0, 1, 2, 3, 4, 5, 6, 7, 8,
