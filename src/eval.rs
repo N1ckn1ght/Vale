@@ -241,7 +241,7 @@ impl Default for HCWeights {
                         [   0,  16,  20,  24,  32,  32,  32,  32,  32],   // amount of 1/3 attacks, unblocked
                         [   0,   1,   4,   6,   8,  10,  12,  16,  16]],  // amount of attack possibilities (0/3), unblocked
             sc_limits: [128, 64, 32, 16],
-            lmr_params: [0, 0, 4]
+            lmr_params: [0, 0, 6]
         }
     }
 }
@@ -293,7 +293,7 @@ mod tests {
 
     #[test]
     fn hcweights_inline() {
-        let s = "4 16 64 256 1024 128 32 64 64 64 64 64 64 64 16 20 24 32 32 32 32 32 1 4 6 8 10 12 16 16 128 64 32 16 0 0 4".split_whitespace().collect::<Vec<&str>>();
+        let s = "4 16 64 256 1024 128 32 64 64 64 64 64 64 64 16 20 24 32 32 32 32 32 1 4 6 8 10 12 16 16 128 64 32 16 0 0 6".split_whitespace().collect::<Vec<&str>>();
         let w1 = HCWeights::default();
         let w2 = HCWeights::inline((&s[0..37]).try_into().unwrap());
         assert_eq!(w1, w2);
