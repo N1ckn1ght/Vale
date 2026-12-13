@@ -248,18 +248,14 @@ impl Engine {
         if self.ply != 0 && beta < alpha + 2 && hash_match {
             let che = self.hash[hash_index];
             if che.depth >= depth {
+                let score = self.hash_read_sc(che.score);
                 if che.flag & HF_PRECISE != 0 {
-                    if che.score < -EVAL_PRE_MATE {
-                        return che.score + self.ply as i32;
-                    } else if che.score > EVAL_PRE_MATE {
-                        return che.score - self.ply as i32;
-                    }
-                    return che.score;
+                    return score;
                 }
-                if che.flag & HF_LOW != 0 && che.score <= alpha {
+                if che.flag & HF_LOW != 0 && score <= alpha {
                     return alpha;
                 }
-                if che.flag & HF_HIGH != 0 && che.score >= beta {
+                if che.flag & HF_HIGH != 0 && score >= beta {
                     return beta;
                 }
             }
@@ -422,6 +418,16 @@ impl Engine {
         }
 
         alpha  // fail low, we won't choose the branch led to this move
+    }
+
+    // score conversion ONLY
+    fn hash_read_sc(&self, score: i32) -> i32 {
+        if score < -EVAL_PRE_MATE {
+            return score + self.ply as i32;
+        } else if score > EVAL_PRE_MATE {
+            return score - self.ply as i32;
+        }
+        return score;
     }
 
     fn hash_write(&mut self, index: usize, mut score: i32, depth: i8, flag: u8, mov: u8) {
