@@ -319,6 +319,9 @@ fn user_box(engine: &mut Engine, eval: &HCEval, rx: Receiver<String>) {
                         println!("quit           - shut down the application");
                         println!("___");
                     }
+                },
+                "version" => {
+                    println!("Vale v{}", env!("CARGO_PKG_VERSION"));
                 }
                 "time" => {
                     match cmd.get(1).and_then(|value| value.parse::<u64>().ok()) {
